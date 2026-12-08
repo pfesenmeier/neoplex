@@ -12,9 +12,11 @@ the date here.
 | 4 | Write a msgpack codec or use a library? | M1 | Write one. It's small, has no dependency, and you control it for replay. |
 | 5 | Which Cmd shortcuts does the app keep? | M3 | ⌘Q ⌘W ⌘N ⌘H ⌘M ⌘, ⌘`. Everything else goes to nvim as `<D-…>`. |
 | 6 | Multiple windows: one process per window, or one shared process? | M1 (shape), M13c | One process per window. Simpler and isolated. One shared process (several UIs on one nvim) forces every window to the same grid size, which is wrong for a GUI. |
-| 7 | Float border policy | M9 | Recommended default: (b). **(a)** Leave borders as nvim draws them; only add a native shadow. **(b)** Native shadow and rounded clip around the float's grid; leave character borders. **(c)** On `win_float_pos`, query `nvim_win_get_config`; when `border` is set, draw it natively and strip the border cells. Fragile: Telescope-style plugins draw borders as text. |
+| 7 | Float border policy (should match Rex pane chrome) | M9 | Recommended default: (b). **(a)** Leave borders as nvim draws them; only add a native shadow. **(b)** Native shadow and rounded clip around the float's grid; leave character borders. **(c)** On `win_float_pos`, query `nvim_win_get_config`; when `border` is set, draw it natively and strip the border cells. Fragile: Telescope-style plugins draw borders as text. |
 | 8 | Titlebar tabs: tabpages or buffers? | M11 | Tabpages, matching Neovim. A bufferline-style mode can come later. |
 | 9 | Statusline plugin protocol | M12 | Write `docs/statusline-protocol.md`: segment schema, update triggers, how the GUI is detected. |
-| 10 | Visual design / mockup | M8 | Add it to `docs/design/` before M8. |
+| 10 | Visual design / mockup | M8, M9c | Rex is the touch point ([design/rex.md](design/rex.md)). Fill in its screenshot checklist before M8. |
 | 11 | ext_messages and noice.nvim | M10c | Detect noice and leave messages alone while it's active. |
 | 12 | Update mechanism | M13d | Sparkle. |
+| 13 | Do multigrid (M9) before window polish (M8)? | M8 | Probably yes. The Rex look is pane-based, so polishing single-grid drawing first is partly throwaway work. Metal (M7) can still come first. |
+| 14 | Sessions that survive quitting the app (Rex-style client/server)? | M1 (shape), later | Not for v1. Keep `Session` able to attach to an existing `--listen` socket so this stays possible. |

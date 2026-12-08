@@ -185,9 +185,14 @@ repeated `<C-d>`, a full redraw in a layout with many splits, a 5K display
 with an 11pt font.
 
 ### M8. Window polish
-**Prerequisite:** a mockup or design doc exists in `docs/design/`.
+**Prerequisite:** the Rex touch point in [design/rex.md](design/rex.md)
+has screenshots and measurements filled in.
 
-**Scope:** rounded window, drop shadow, transparent titlebar, animated
+**Note:** M8 covers *window-level* chrome only. Rex's look is mostly about
+*panes*, which needs multigrid, so pane chrome is M9c. Consider doing M9
+before M8 (open question 13).
+
+**Scope:** following Rex: rounded window, drop shadow, transparent titlebar, animated
 cursor (movement and blink easing), optional background blur.
 
 **Exit test:** a side-by-side screenshot matches the mockup. The cursor
@@ -218,6 +223,22 @@ scrolls that land in the middle of an animation.
 
 **Exit test:** flick-scroll and `<C-d>` animate smoothly. When the
 animation ends, the result matches the grid exactly.
+
+### M9c. Pane chrome (the Rex look)
+**Goal:** Neovim splits look and feel like native panes, following
+[design/rex.md](design/rex.md).
+
+**Scope**
+- Each window grid is drawn as a pane: rounded corners, a border or gap,
+  and focus indication on the current window.
+- Hide nvim's separator characters and draw native chrome in the
+  separator cells (and padding, if that's the decision in design/rex.md).
+- Drag a pane edge to resize, mapped to `:resize` / `:vertical resize`
+  or a mouse drag on the separator.
+- Optional native pane header in place of `winbar`.
+
+**Exit test:** a side-by-side screenshot with Rex at the same layout (2×2
+splits, one float, one terminal buffer) reads as the same family.
 
 ### M10a. `ext_popupmenu`
 **Exit test:** built-in completion (`<C-x><C-o>`) and the wildmenu with

@@ -9,3 +9,4 @@ A native macOS client for Neovim (AppKit, CoreText, then Metal).
 - [Architecture](docs/architecture.md): packages, data flow, invariants
 - [Testing](docs/testing.md): record/replay, compare mode, unit tests
 - [Open questions](docs/open-questions.md): decisions the roadmap depends on
+- [Design touch point: Rex](docs/design/rex.md): the pane-chrome look we're aiming for

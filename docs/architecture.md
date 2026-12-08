@@ -1,0 +1,57 @@
+# Architecture sketch
+
+Just enough structure to keep later milestones from forcing rewrites.
+This sketch will change. Update it when a milestone changes it.
+
+## Packages
+
+```
+NeoplexCore      (pure Swift, no AppKit; builds and tests on Linux)
+  MsgPack        codec, including ext types
+  RPC            request/response/notification, in both directions
+  Redraw         typed redraw events, decoded from msgpack
+  Model          grids keyed by id, highlight table, cursor, modes, options
+  Replay         read and write recorded sessions
+
+NeoplexRender    (macOS)
+  Shaper         cell runs → positioned glyph runs (CoreText)
+  CoreTextBackend
+  MetalBackend   (M7)
+
+Neoplex.app      (AppKit)
+  Session        one nvim process + RPC + Model per window
+  GridView       input, IME, mouse; hosts a renderer backend
+  App            menus, settings, documents
+```
+
+Keeping `NeoplexCore` free of AppKit is what makes replay tests cheap and
+CI-friendly.
+
+## Data flow
+
+```
+nvim stdout ─▶ [RPC read thread] ─▶ decode ─▶ events queued per batch
+                                                      │ on flush
+                                                      ▼
+                                   [model queue] apply events → Model
+                                                      │ freeze snapshot
+                                                      ▼
+                      [main / display link] Renderer draws the latest snapshot
+input (keys, mouse, resize) ─▶ RPC write (serialized) ─▶ nvim stdin
+```
+
+- Apply events as they arrive, but **publish a snapshot only on `flush`**.
+  The renderer never sees a half-applied batch.
+- The renderer draws at most once per display refresh, always from the
+  newest snapshot. Snapshots in between are dropped.
+- Snapshots are cheap through copy-on-write rows, or a dirty-row list plus
+  an immutable row store.
+
+## Invariants
+
+1. The grid decides positions and widths. Glyphs fit inside cells.
+2. The model is multigrid-shaped from M2: `grids: [GridID: Grid]`.
+3. Every request from nvim gets a response.
+4. The GUI never blocks on nvim from the main thread. Use asynchronous
+   requests with callbacks, or `async`.
+5. One `Session` per window. Nothing global holds nvim state.

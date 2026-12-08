@@ -186,14 +186,19 @@ with an 11pt font.
 
 ### M8. Window polish
 **Prerequisite:** the Rex touch point in [design/rex.md](design/rex.md)
-has screenshots and measurements filled in.
+has its "still to capture" checklist filled in (defaults and pixel sizes;
+the setting names are already documented).
 
 **Note:** M8 covers *window-level* chrome only. Rex's look is mostly about
 *panes*, which needs multigrid, so pane chrome is M9c. Consider doing M9
 before M8 (open question 13).
 
-**Scope:** following Rex: rounded window, drop shadow, transparent titlebar, animated
-cursor (movement and blink easing), optional background blur.
+**Scope:** following Rex: Glass window material (`NSVisualEffectView`),
+light/dark/auto color scheme, tinting the chrome from the colorscheme,
+transparent titlebar, drop shadow, animated cursor (movement and blink
+easing), and optional transparency, blur, saturation and brightness.
+One animation-style setting (Snappy, Natural, Off) for every animation,
+forced off when Reduce Motion is on.
 
 **Exit test:** a side-by-side screenshot matches the mockup. The cursor
 animation never lags behind typing.
@@ -229,13 +234,18 @@ animation ends, the result matches the grid exactly.
 [design/rex.md](design/rex.md).
 
 **Scope**
-- Each window grid is drawn as a pane: rounded corners, a border or gap,
-  and focus indication on the current window.
-- Hide nvim's separator characters and draw native chrome in the
-  separator cells (and padding, if that's the decision in design/rex.md).
-- Drag a pane edge to resize, mapped to `:resize` / `:vertical resize`
+- Each window grid is drawn as a pane surface (a card) with a gap
+  between panes, in Comfortable or Compact spacing.
+- Hide nvim's separator characters; the separator cell becomes the gap.
+  Horizontal gaps follow the layout decision in design/rex.md.
+- Padding X / Y inside each card, filled with the window's `Normal`
+  background.
+- Focus: an edge highlight on the current pane (color, opacity, and
+  fade/move/instant animation), plus separate content and surface
+  opacity for unfocused panes. All are settings.
+- Drag a divider to resize, mapped to `:resize` / `:vertical resize`
   or a mouse drag on the separator.
-- Optional native pane header in place of `winbar`.
+- Pane header: Always, On hover, or Hidden. Native header or `winbar`.
 
 **Exit test:** a side-by-side screenshot with Rex at the same layout (2×2
 splits, one float, one terminal buffer) reads as the same family.

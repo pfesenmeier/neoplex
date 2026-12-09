@@ -105,6 +105,11 @@ public final class NvimClient: @unchecked Sendable {
         // "Unknown method" error.
     }
 
+    /// Keys that run `:confirm qa` from any mode, so unsaved buffers get a
+    /// prompt. `<Cmd>` runs the command directly, so a user mapping of ":"
+    /// can't break it.
+    public static let confirmQuitKeys = #"<C-\><C-N><Cmd>confirm qa<CR>"#
+
     /// Handles requests from nvim, such as the clipboard provider's. Runs on
     /// the RPC read thread; `reply` may be called later from any thread.
     public func setRequestHandler(_ handler: RPCConnection.RequestHandler?) {

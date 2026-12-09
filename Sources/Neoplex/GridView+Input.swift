@@ -63,11 +63,7 @@ extension GridView {
         let cell = renderer.cellSize
         let colors = snapshot.defaultColors
         let font = renderer.font
-        let string = NSAttributedString(string: markedText.string, attributes: [
-            .font: font,
-            .foregroundColor: NSColor(cgColor: .rgb(colors.foreground)) ?? .white,
-        ])
-        let line = CTLineCreateWithAttributedString(string)
+        let line = markedLine(color: NSColor(cgColor: .rgb(colors.foreground)) ?? .white)
         let width = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
 
         let x = CGFloat(snapshot.cursor.col) * cell.width
@@ -94,13 +90,33 @@ extension GridView {
         }
     }
 
-    /// The cursor cell in screen coordinates, where the IME puts its window.
-    private func cursorScreenRect() -> NSRect {
+    /// The marked text laid out in the grid font.
+    private func markedLine(color: NSColor = .white) -> CTLine {
+        CTLineCreateWithAttributedString(NSAttributedString(string: markedText.string, attributes: [
+            .font: renderer.font,
+            .foregroundColor: color,
+        ]))
+    }
+
+    /// Where `range` of the marked text sits on screen, so the IME puts its
+    /// candidate window under the part being converted. With no marked text
+    /// this is the cursor cell.
+    private func screenRect(forMarkedRange range: NSRange) -> NSRect {
         let cell = renderer.cellSize
         let cursor = cursorPosition
-        let rect = NSRect(x: CGFloat(cursor.col) * cell.width,
+        var start: CGFloat = 0
+        var width = cell.width
+        if hasMarkedText(), range.location != NSNotFound {
+            let line = markedLine()
+            let length = markedText.length
+            let lower = min(range.location, length)
+            let upper = min(NSMaxRange(range), length)
+            start = CTLineGetOffsetForStringIndex(line, lower, nil)
+            width = max(cell.width, CTLineGetOffsetForStringIndex(line, upper, nil) - start)
+        }
+        let rect = NSRect(x: CGFloat(cursor.col) * cell.width + start,
                           y: bounds.height - CGFloat(cursor.row + 1) * cell.height,
-                          width: cell.width, height: cell.height)
+                          width: width, height: cell.height)
         guard let window else { return rect }
         return window.convertToScreen(convert(rect, to: nil))
     }
@@ -142,7 +158,7 @@ extension GridView: @preconcurrency NSTextInputClient {
 
     func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer?) -> NSRect {
         actualRange?.pointee = range
-        return cursorScreenRect()
+        return screenRect(forMarkedRange: range)
     }
 
     /// A key the input system turned into an editing command rather than

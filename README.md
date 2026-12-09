@@ -2,6 +2,11 @@
 
 A native macOS client for Neovim (AppKit, CoreText, then Metal).
 
+The Rex look, applied to Neovim's own windows, not around them: every
+split, float, tab, cmdline and status line a native Mac surface. See
+[Positioning](docs/positioning.md) for how this differs from Neovim in
+Ghostty or Rex.
+
 ## Build and run
 
 Needs macOS 14+, Swift 6 and Neovim 0.13+.
@@ -19,6 +24,7 @@ it from a terminal. Against an older nvim, add `--allow-old-nvim`.
 
 ## Planning
 
+- [Positioning](docs/positioning.md): why Neoplex over Neovim in Ghostty or Rex
 - [Roadmap](docs/roadmap.md): the milestone stack, in phases with gates
 - [Review of the draft](docs/review.md): evaluation of the v0 plan, with the original kept verbatim
 - [Architecture](docs/architecture.md): packages, data flow, invariants

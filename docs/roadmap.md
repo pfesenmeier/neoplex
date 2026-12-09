@@ -12,6 +12,10 @@ A native macOS client for Neovim, built as a stack of milestones.
   cursor position or layout. It draws what the grid says.
 - **Infrastructure before features.** Record/replay and compare mode
   exist from milestone 1, not as habits added later.
+- **Beat the terminal where it can't follow.** The competitor is Neovim
+  in Ghostty or Rex. Polish goes first to what a terminal can't do
+  (native panes, smooth motion, full input, native widgets), not to what
+  Ghostty already does well. See [positioning.md](positioning.md).
 
 **Hard requirements**
 
@@ -123,9 +127,16 @@ undercurl. Recorded sessions replay to the expected grid snapshots.
 - Clipboard: `"+` and `"*` work, through pbcopy/pbpaste or a `g:clipboard`
   provider that calls the GUI over RPC.
 
+- **Keys a terminal merges stay distinct:** `<C-i>` vs `<Tab>`, `<C-m>`
+  vs `<CR>`, `<C-[>` vs `<Esc>`, and Ctrl+Shift chords (`<C-S-…>`). No
+  Esc delay: `<Esc>` is sent as itself, never as the start of a
+  sequence.
+
 **Exit test:** edit real code for a day. Check `<C-w>`, `<D-s>`, `<M-j>`,
 `<lt>`, dead-key `é`, Japanese IME, and yank and paste between Neoplex and
-another app.
+another app. Map `<C-i>`, `<C-m>`, `<C-[>` and `<C-S-p>` to distinct
+actions and confirm each fires alone, and that `<Esc>` leaves insert mode
+even with `ttimeoutlen=1000`, with no wait.
 
 ### M4. Cursor and resizing
 **Goal:** the window behaves like a normal Mac window.
@@ -218,8 +229,8 @@ error, and the layout comes back each time (with `:restart!` it comes
 back empty). `:restart +qall!` with unsaved changes discards them and
 restarts. `:detach!` survives `:restart`. `:connect` to a second
 `nvim --listen` server, then back. Bare `:connect` lists both servers
-in activity order. `:connect ssh://<host>` works, and `:restart` there
-reconnects. The switcher menu lists the same servers as `:connect`.
+in activity order. `:connect ssh://<host>` works over a real network link
+(not only localhost), and `:restart` there reconnects. The switcher menu lists the same servers as `:connect`.
 `:detach`, then `neoplex --server <addr>` gets you the same session.
 `kill -9` on nvim still shows the crash error from M1.
 
@@ -363,6 +374,10 @@ animation ends, the result matches the grid exactly.
   or a mouse drag on the separator.
 - Pane header: Always, On hover, or Hidden. Native header or `winbar`.
 
+**Why it matters:** this is the headline differentiator. Rex and Ghostty
+see nvim as one grid, so their pane chrome stops at nvim's edge. Only a
+GUI can make nvim's own splits native panes ([positioning.md](positioning.md)).
+
 **Exit test:** a side-by-side screenshot with Rex at the same layout (2×2
 splits, one float, one terminal buffer) reads as the same family.
 
@@ -491,9 +506,12 @@ earlier milestones.
 - **M13a. Menus and settings:** a menu bar that follows the Cmd-key policy
   from M3, and a settings pane for font, Option-as-Meta, renderer and the
   ext_* toggles.
-- **M13b. Documents:** Open With, file associations, drag and drop, and a
+- **M13b. Documents:** Open With, file associations, drag and drop
+  (dropping files on a pane opens them in that window), native open and
+  save panels for `:browse`-style commands from `neoplex.nvim`, and a
   `neoplex` CLI launcher. ⌘Q with unsaved buffers runs `:confirm qa`.
-- **M13c. Multiple windows:** following the decision in open-questions.
+- **M13c. Multiple windows:** following the decision in open-questions,
+  including popping a split out into its own OS window (open question 18).
 - **M13d. Distribution:** signing, hardened runtime, notarization, and
   updates. *Set up the signing pipeline during Phase A or B*, so
   entitlement problems turn up early.

@@ -124,6 +124,8 @@ public final class RPCConnection: @unchecked Sendable {
     }
 
     private func respond(id: UInt32, _ result: Result<MsgPackValue, RPCError>) {
+        // A reply that comes after the connection closed has nobody to go to.
+        guard !lock.withLock({ closed }) else { return }
         let message: RPCMessage
         switch result {
         case let .success(value):

@@ -41,6 +41,7 @@ public final class NvimProcess: @unchecked Sendable {
     private let onExit: @Sendable (NvimExit) -> Void
     private let onStderr: @Sendable (String) -> Void
     private let exitState = ExitState()
+    private let writeState = WriteState()
 
     /// - Parameters:
     ///   - onExit: called once, on the write queue, after the process ends,
@@ -69,8 +70,12 @@ public final class NvimProcess: @unchecked Sendable {
 
         let stdinFD = stdinPipe.fileHandleForWriting.fileDescriptor
         let queue = writeQueue
+        let writeState = writeState
         rpc = RPCConnection { [recorder] bytes in
             queue.async {
+                // Once stdin is closed its descriptor number can belong to another
+                // file, so a late write (a reply nvim no longer waits for) must not run.
+                guard !writeState.stdinClosed else { return }
                 recorder?.record(.toNvim, bytes)
                 NvimProcess.writeAll(fd: stdinFD, bytes)
             }
@@ -146,9 +151,11 @@ public final class NvimProcess: @unchecked Sendable {
         stderrThread.start()
 
         let onExit = onExit
+        let writeState = writeState
         // Close stdin on the write queue, after every queued write. Closing it
         // elsewhere could let a pending write hit a reused descriptor number.
         exitGroup.notify(queue: writeQueue) { [stdinPipe] in
+            writeState.stdinClosed = true
             try? stdinPipe.fileHandleForWriting.close()
             onExit(exitState.exit ?? NvimExit(reason: .exited, code: -1))
         }
@@ -185,6 +192,11 @@ public final class NvimProcess: @unchecked Sendable {
         #else
         signal(SIGPIPE, SIG_IGN)
         #endif
+    }
+
+    /// Whether stdin is closed. Only touched on the write queue.
+    private final class WriteState: @unchecked Sendable {
+        var stdinClosed = false
     }
 
     /// The exit status, set once from the termination handler and read from any thread.

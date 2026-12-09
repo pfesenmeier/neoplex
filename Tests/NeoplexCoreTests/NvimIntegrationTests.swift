@@ -73,9 +73,32 @@ struct NvimIntegrationTests {
         _ = try await client.rpc.request("nvim_exec_lua", [
             "vim.keymap.set({'n', 'i', 'v'}, ':', '<Nop>'); vim.cmd('startinsert')", [],
         ])
-        client.input(NvimClient.confirmQuitKeys)
+        client.input(client.quitKeys)
         let exit = try #require(await firstExit(stream))
         #expect(exit.isClean)
+    }
+
+    /// Picking Cancel at the `:confirm qa` prompt tells the client, so the
+    /// app can stop waiting to quit.
+    @Test func cancelledQuitIsReported() async throws {
+        let (client, stream) = try makeClient()
+        try await client.start()
+        #expect(client.quitKeys.contains(NvimClient.quitCancelledMethod))
+        _ = try await client.rpc.request("nvim_buf_set_lines", [0, 0, -1, false, ["unsaved"]])
+        client.input(client.quitKeys)
+        // The dialog's choices are &Yes, &No and &Cancel.
+        client.input("c")
+
+        var cancelled = false
+        for await event in stream {
+            if case let .notification(method, _) = event, method == NvimClient.quitCancelledMethod {
+                cancelled = true
+                break
+            }
+        }
+        #expect(cancelled)
+        client.terminate()
+        _ = await firstExit(stream)
     }
 
     @Test func requestsFromNvimAlwaysGetAnswered() async throws {

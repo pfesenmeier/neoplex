@@ -30,6 +30,9 @@ final class Session: NSObject, NSWindowDelegate {
     private var starting = false
     private var exitDuringStartup: NvimExit?
     private let onCleanExit: () -> Void
+    /// Set while the app waits to hear whether a quit goes ahead: true once
+    /// nvim exits, false when the user cancels it in nvim.
+    private var quitAnswer: ((Bool) -> Void)?
 
     /// - Parameter onCleanExit: called when nvim exits normally (`:q`).
     init(arguments: AppArguments, onCleanExit: @escaping () -> Void) {
@@ -80,10 +83,12 @@ final class Session: NSObject, NSWindowDelegate {
 
     /// Asks nvim to quit with `:confirm qa`, so unsaved buffers get a prompt.
     /// Returns true when there is no running nvim to ask and the app can
-    /// quit now; otherwise the app quits when nvim exits.
-    func requestQuit() -> Bool {
-        guard running, !terminating else { return true }
-        send(NvimClient.confirmQuitKeys)
+    /// quit now. Otherwise `answer`, when given, is called later with true
+    /// once nvim has exited, or false if the user cancelled.
+    func requestQuit(answer: ((Bool) -> Void)? = nil) -> Bool {
+        guard running, !terminating, let client else { return true }
+        if let answer { quitAnswer = answer }
+        send(client.quitKeys)
         return false
     }
 
@@ -216,6 +221,8 @@ final class Session: NSObject, NSWindowDelegate {
         case .redraw:
             // Delivered through `present` instead.
             break
+        case let .notification(method, _) where method == NvimClient.quitCancelledMethod:
+            answerQuit(false)
         case .notification, .stderr:
             break
         case let .exited(exit):
@@ -234,6 +241,8 @@ final class Session: NSObject, NSWindowDelegate {
 
     private func handleExit(_ exit: NvimExit) {
         running = false
+        // The app is waiting on this exit to finish quitting; let it.
+        if quitAnswer != nil { return answerQuit(true) }
         // A startup error already explains why nvim stopped; keep it.
         if showingError { return }
         if exit.isClean || terminating {
@@ -241,6 +250,12 @@ final class Session: NSObject, NSWindowDelegate {
         } else {
             showError("nvim \(exit).\n\nThe session has ended. Close this window to quit.")
         }
+    }
+
+    private func answerQuit(_ proceed: Bool) {
+        let answer = quitAnswer
+        quitAnswer = nil
+        answer?(proceed)
     }
 
     private func showError(_ message: String) {

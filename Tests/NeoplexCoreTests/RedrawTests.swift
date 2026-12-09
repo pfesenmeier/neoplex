@@ -153,6 +153,31 @@ struct LoginEnvironmentTests {
         #expect(env["HOME"] != nil)
     }
 
+    /// An interactive shell ignores SIGTERM; a shell that hangs must still be gone after the timeout.
+    @Test func hungShellIsKilledOnTimeout() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("neoplex-shell-\(UUID())")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let pidFile = dir.appendingPathComponent("pid")
+        let shell = dir.appendingPathComponent("hang.sh")
+        try "#!/bin/sh\ntrap '' TERM\necho $$ > '\(pidFile.path)'\nwhile :; do sleep 0.1; done\n"
+            .write(to: shell, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: shell.path)
+
+        let env = LoginEnvironment.read(shell: shell.path, timeout: 0.5, fallback: ["PATH": "fallback"])
+        #expect(env == ["PATH": "fallback"])
+
+        let pid = try #require(Int32(try String(contentsOf: pidFile, encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines)))
+        // SIGKILL lands at once, but the process lingers until it is reaped.
+        var alive = true
+        for _ in 0 ..< 50 where alive {
+            alive = kill(pid, 0) == 0
+            if alive { usleep(20_000) }
+        }
+        #expect(!alive)
+    }
+
     @Test func versionOrdering() {
         let v = NvimVersion(apiInfo: [1, ["version": ["major": 0, "minor": 13, "patch": 0, "prerelease": true]]])
         #expect(v == NvimVersion(major: 0, minor: 13, patch: 0, prerelease: true))

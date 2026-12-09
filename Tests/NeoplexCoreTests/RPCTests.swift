@@ -21,6 +21,10 @@ final class ResultBox: @unchecked Sendable {
     var results: [UInt32: Result<MsgPackValue, RPCError>] = [:]
 }
 
+final class HeldReply: @unchecked Sendable {
+    var reply: RPCConnection.Reply?
+}
+
 struct RPCTests {
     func makeConnection() -> (RPCConnection, SentMessages) {
         let sent = SentMessages()
@@ -93,6 +97,18 @@ struct RPCTests {
                 continue
             }
         }
+    }
+
+    /// A reply that arrives after the connection closed is dropped, so it
+    /// can't be written to a descriptor that now belongs to something else.
+    @Test func replyAfterCloseIsNotSent() throws {
+        let (rpc, sent) = makeConnection()
+        let held = HeldReply()
+        rpc.setRequestHandler { _, _, reply in held.reply = reply }
+        try rpc.receive(RPCMessage.request(id: 7, method: "slow", params: []).encoded)
+        rpc.close()
+        held.reply?(.success(.nil))
+        #expect(sent.messages.isEmpty)
     }
 
     @Test func corruptStreamThrows() {

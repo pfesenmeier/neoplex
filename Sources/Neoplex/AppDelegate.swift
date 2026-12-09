@@ -21,9 +21,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
-    /// ⌘Q asks nvim to `:confirm qa`; the app quits once nvim exits.
+    /// ⌘Q, logout and shutdown ask nvim to `:confirm qa`. The answer waits
+    /// until nvim exits or the user cancels; cancelling the quit outright
+    /// would also cancel a logout or shutdown.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        session?.requestQuit() ?? true ? .terminateNow : .terminateCancel
+        guard let session else { return .terminateNow }
+        let quitNow = session.requestQuit { proceed in
+            NSApp.reply(toApplicationShouldTerminate: proceed)
+        }
+        return quitNow ? .terminateNow : .terminateLater
     }
 
     func applicationWillTerminate(_ notification: Notification) {

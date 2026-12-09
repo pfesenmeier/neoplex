@@ -41,7 +41,7 @@ terminal; Rex and others may be worse.
 | Undercurl, italics, truecolor | Fine in Ghostty, varies elsewhere | Always, drawn by us | Even vs Ghostty | M2 |
 | Glyph width (emoji, CJK) | Breaks when nvim and the terminal disagree on width | The grid decides width; glyphs are clipped or scaled, columns never move | **Neoplex** | M5 |
 | Ligatures, font fallback, line spacing | Good in Ghostty | CoreText fallback, ligatures per highlight run, `linespace` | Even | M5 |
-| Images | kitty graphics or sixel; fragile in tmux and over SSH | Custom RPC from a plugin; drawn as a layer in a window's pane | **Neoplex**, once built | Open question 16 |
+| Images | Neovim 0.13's `vim.ui.img` writes kitty graphics escapes to the TUI: PNG only, placed at screen cells, large images can stall the terminal, and fragile inside tmux. Works well in Ghostty. | `neoplex.nvim` replaces the `vim.ui.img` backend and sends the bytes over RPC; any format ImageIO reads, drawn as a layer in the right pane, scrolled smoothly | **Neoplex**, moderately | M12, open question 16 |
 | Completion menu, cmdline, messages | Drawn as text in the grid | `ext_popupmenu`, `ext_cmdline`, `ext_messages` as native widgets | **Neoplex** | M10a–c |
 | Tabs | A text row (`tabline`), or the terminal's own tabs that know nothing about tabpages | Native browser-style tab bar, top/bottom/left/right, from `ext_tabline` | **Neoplex** | M11 |
 | Status line | A text row | Native status bar, extensible from Lua | **Neoplex** | M12 |
@@ -98,9 +98,11 @@ windows, not around them.**
 3. **Don't compete where Ghostty is already good.** Ligatures, truecolor
    and undercurl must be correct (M2, M5), but they aren't a reason to
    switch. Don't spend polish time there before M9c.
-4. **Images, mixed font sizes and pop-out windows** are differentiators
-   that need protocol work beyond what Neovim gives us. They are open
-   questions 16–18, not milestones, until there is a design.
+4. **Images use Neovim's own API.** Neovim 0.13 added `vim.ui.img`
+   (experimental), and its docs invite replacing the backend. Neoplex
+   provides that backend (M12), so every plugin that uses `vim.ui.img`
+   shows images in Neoplex with no extra work. Mixed font sizes and
+   pop-out windows still need a design: open questions 17 and 18.
 5. **Remote is a feature, not a gap.** `:connect ssh://` (M4b) is how
    Neoplex answers "but I work over SSH". Its exit test should be run
    over a real network link, not only localhost.

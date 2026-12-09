@@ -487,6 +487,20 @@ covering both the status bar and tab overrides (M11).
   `vim.ui.select()` for the server menu that bare `:connect` shows, so
   it opens the native server switcher from M11 instead of a text menu.
   Off by default; the built-in menu must keep working without it.
+- **Images (`vim.ui.img` backend):** Neovim 0.13's `vim.ui.img`
+  (experimental, `:h vim.ui.img`) has `set(data_or_id, opts)`,
+  `get(id)` and `del(id)`, with `opts` = `row`, `col` (1-indexed screen
+  cells), `width`, `height` (cells) and `zindex`. Its built-in backend
+  writes kitty graphics escapes through `nvim_ui_send()`, which only
+  reaches UIs attached with `stdout_tty`, so in Neoplex it does nothing.
+  The docs say to override it by replacing `vim.ui.img` with your own
+  set/get/del, so `neoplex.nvim` does that when the GUI is detected:
+  `set` sends the bytes once and returns an id, updates send only the
+  new opts, and `del(math.huge)` clears everything. The GUI decodes with
+  ImageIO (not only PNG), maps the screen cell to the pane that covers
+  it (multigrid, M9, plus pane padding from M9c), and draws the image as
+  a layer clipped to that pane. Clear all images on `:restart` and
+  `:connect`. See open question 16.
 - After `:restart` or `:connect` (M4b) the plugin runs again in the new
   server and resends everything. The GUI clears stale segments when the
   connection changes.
@@ -495,6 +509,9 @@ covering both the status bar and tab overrides (M11).
 Nothing goes stale when switching windows, modes or git branches, or
 after `:restart`. A small third-party-style plugin (a clock, or an LSP
 progress spinner) adds a segment without touching Neoplex's code.
+A plugin calling `vim.ui.img.set()` with a PNG and a JPEG shows both in
+the right place; moving them with `set(id, opts)` and deleting them with
+`del()` works, and nothing is left behind after `:restart`.
 
 ---
 

@@ -157,6 +157,41 @@ struct CoreTextRendererTests {
         #expect(bar.pixel(row: 2, col: 9, fx: 0.9) == 0x000000)
     }
 
+    @Test func reverseCursorHighlightReversesTheCell() {
+        var cursor = HighlightAttributes()
+        cursor.reverse = true
+        var info = ModeInfo()
+        info.cursorShape = .block
+        info.attrID = 3
+        let bitmap = render(cursorModel(info, [.hlAttrDefine(id: 3, attributes: cursor)]))
+        #expect(bitmap.pixel(row: 2, col: 9) == 0xFFFFFF)
+
+        // Colors on a reversed cursor highlight are ignored too.
+        cursor.background = 0x00CC00
+        let colored = render(cursorModel(info, [.hlAttrDefine(id: 3, attributes: cursor)]))
+        #expect(colored.pixel(row: 2, col: 9) == 0xFFFFFF)
+    }
+
+    @Test func fullyBlendedCursorHighlightHidesTheCursor() {
+        var cursor = HighlightAttributes()
+        cursor.background = 0x00CC00
+        cursor.blend = 100
+        var info = ModeInfo()
+        info.attrID = 3
+        for shape in [ModeInfo.CursorShape.block, .vertical] {
+            info.cursorShape = shape
+            info.cellPercentage = 50
+            let bitmap = render(cursorModel(info, [.hlAttrDefine(id: 3, attributes: cursor)]))
+            #expect(bitmap.pixel(row: 2, col: 9, fx: 0.1) == 0x000000)
+        }
+
+        // Partial blend still shows it.
+        cursor.blend = 50
+        info.cursorShape = .block
+        let shown = render(cursorModel(info, [.hlAttrDefine(id: 3, attributes: cursor)]))
+        #expect(shown.pixel(row: 2, col: 9) == 0x00CC00)
+    }
+
     @Test func cursorHiddenWhenBlinkedOffOrBusy() {
         func draw(_ m: Model, visible: Bool) -> Bitmap {
             let bitmap = render(m)

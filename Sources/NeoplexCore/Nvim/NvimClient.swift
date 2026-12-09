@@ -68,6 +68,11 @@ public final class NvimClient: @unchecked Sendable {
     // Only touched on `queue`.
     private var batcher = RedrawBatcher()
 
+    private let channelLock = NSLock()
+    private var _channelID: Int64?
+    /// This client's channel in nvim, known once `start()` has read the api info.
+    public var channelID: Int64? { channelLock.withLock { _channelID } }
+
     /// - Parameter handler: receives every event, in order, on the model queue.
     public init(options: Options, handler: @escaping @Sendable (Event) -> Void) throws {
         self.options = options
@@ -110,6 +115,20 @@ public final class NvimClient: @unchecked Sendable {
     /// can't break it.
     public static let confirmQuitKeys = #"<C-\><C-N><Cmd>confirm qa<CR>"#
 
+    /// Sent by `quitKeys` when nvim is still running after `:confirm qa`,
+    /// because the user picked Cancel or the quit failed.
+    public static let quitCancelledMethod = "neoplex.quit_cancelled"
+
+    /// Like `confirmQuitKeys`, but tells this client when the quit doesn't
+    /// happen. A successful `:qa` exits inside `vim.cmd`, so the notification
+    /// only runs when nvim keeps going. Running both in one `<Cmd>` keeps
+    /// the confirm prompt from reading the notification as its answer.
+    public var quitKeys: String {
+        guard let channel = channelID else { return Self.confirmQuitKeys }
+        return #"<C-\><C-N><Cmd>lua pcall(vim.cmd, 'confirm qa'); vim.rpcnotify("#
+            + "\(channel), '\(Self.quitCancelledMethod)')<CR>"
+    }
+
     /// Handles requests from nvim, such as the clipboard provider's. Runs on
     /// the RPC read thread; `reply` may be called later from any thread.
     public func setRequestHandler(_ handler: RPCConnection.RequestHandler?) {
@@ -136,6 +155,7 @@ public final class NvimClient: @unchecked Sendable {
             ])
             let apiInfo = try await rpc.request("nvim_get_api_info")
             guard let version = NvimVersion(apiInfo: apiInfo) else { throw StartError.unreadableAPIInfo }
+            channelLock.withLock { _channelID = apiInfo[0]?.int64Value }
             guard version >= NvimVersion.minimum || options.allowOlderNvim else {
                 throw StartError.tooOld(found: version, required: NvimVersion.minimum)
             }

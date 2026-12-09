@@ -44,7 +44,8 @@ public enum LoginEnvironment {
         }
 
         if done.wait(timeout: .now() + timeout) == .timedOut {
-            process.terminate()
+            // An interactive shell ignores SIGTERM, so `terminate()` would leave it running.
+            kill(process.processIdentifier, SIGKILL)
             return fallback
         }
         _ = readDone.wait(timeout: .now() + 1)

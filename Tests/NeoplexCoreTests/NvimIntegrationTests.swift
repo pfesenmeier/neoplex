@@ -28,13 +28,13 @@ struct NvimIntegrationTests {
         let (stream, continuation) = AsyncStream<NvimClient.Event>.makeStream()
         let client = try NvimClient(options: options) { event in
             continuation.yield(event)
-            if case .exited = event { continuation.finish() }
+            if case .closed = event { continuation.finish() }
         }
         return (client, stream)
     }
 
     func firstExit(_ stream: AsyncStream<NvimClient.Event>) async -> NvimExit? {
-        for await event in stream { if case let .exited(exit) = event { return exit } }
+        for await event in stream { if case let .closed(.exited(exit)) = event { return exit } }
         return nil
     }
 
@@ -60,10 +60,12 @@ struct NvimIntegrationTests {
         client.input(":qa!<CR>")
         var exit: NvimExit?
         while let event = await iterator.next() {
-            if case let .exited(e) = event { exit = e }
+            if case let .closed(.exited(e)) = event { exit = e }
         }
         #expect(exit?.isClean == true)
-        #expect(!FileManager.default.fileExists(atPath: client.options.socketPath))
+        // nvim removes its own socket on exit.
+        let address = try #require(client.address)
+        #expect(!FileManager.default.fileExists(atPath: address))
     }
 
     /// ⌘Q's keys quit from insert mode even when ":" is mapped to something else.
@@ -117,7 +119,7 @@ struct NvimIntegrationTests {
     @Test func killNineIsReportedNotHung() async throws {
         let (client, stream) = try makeClient()
         try await client.start()
-        kill(client.process.processIdentifier, SIGKILL)
+        kill(client.process!.processIdentifier, SIGKILL)
         let exit = try #require(await firstExit(stream))
         #expect(exit == NvimExit(reason: .signaled, code: SIGKILL))
         #expect(!exit.isClean)
@@ -142,7 +144,7 @@ struct NvimIntegrationTests {
     @Test func tooOldIsRefused() async throws {
         let (client, stream) = try makeClient(allowOld: false)
         let apiInfo = try await {
-            try client.process.start()
+            try client.process!.start()
             return try await client.rpc.request("nvim_get_api_info")
         }()
         let version = try #require(NvimVersion(apiInfo: apiInfo))
@@ -169,7 +171,7 @@ struct NvimIntegrationTests {
         let (stream, continuation) = AsyncStream<NvimClient.Event>.makeStream()
         let client = try NvimClient(options: options) { event in
             continuation.yield(event)
-            if case .exited = event { continuation.finish() }
+            if case .closed = event { continuation.finish() }
         }
         try await client.start()
         client.input(":qa!<CR>")
@@ -190,7 +192,7 @@ struct NvimIntegrationTests {
         let (stream, continuation) = AsyncStream<NvimClient.Event>.makeStream()
         let client = try NvimClient(options: options) { event in
             continuation.yield(event)
-            if case .exited = event { continuation.finish() }
+            if case .closed = event { continuation.finish() }
         }
         let board = FakePasteboard()
         client.setRequestHandler { method, params, reply in

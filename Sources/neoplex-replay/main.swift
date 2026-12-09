@@ -37,7 +37,12 @@ func ms(_ ns: UInt64) -> String { String(format: "%.3fms", Double(ns) / 1_000_00
 do {
     let entries = try Recording.read(contentsOf: URL(fileURLWithPath: args[0]))
     if showAll {
+        var connection = 0
         for m in try Replayer.messages(from: entries) {
+            if m.connection != connection {
+                connection = m.connection
+                print("=== connection \(connection + 1)")
+            }
             let arrow = m.direction == .fromNvim ? "<-" : "->"
             switch m.message {
             case let .notification("redraw", params):
@@ -54,13 +59,20 @@ do {
         }
     } else if showEvents {
         for (index, batch) in try Replayer.redrawBatches(from: entries).enumerated() {
-            print("--- flush \(index + 1) at \(ms(batch.timestamp)), \(batch.events.count) events")
+            print("--- flush \(index + 1) at \(ms(batch.timestamp)), \(batch.events.count) events"
+                + (batch.connection > 0 ? ", connection \(batch.connection + 1)" : ""))
             for event in batch.events { print(event.summary) }
         }
     } else {
         var model = Model()
         let batches = try Replayer.redrawBatches(from: entries)
+        var connection = 0
         for (index, batch) in batches.enumerated() {
+            if batch.connection != connection {
+                // A reattach starts from an empty model, as the app does.
+                connection = batch.connection
+                model = Model()
+            }
             model.apply(batch.events)
             if showEvery {
                 print("--- flush \(index + 1) at \(ms(batch.timestamp))")

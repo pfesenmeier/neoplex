@@ -2,11 +2,15 @@ import AppKit
 import NeoplexCore
 import NeoplexRender
 
-/// One window, its grid model and the nvim process behind it.
+/// One window, its grid model and the nvim server behind it.
 ///
 /// Redraw batches are applied to the model on the model queue. At each
 /// flush a snapshot of the model is handed to the main thread for drawing;
 /// if main hasn't taken the last one yet, the newer one replaces it.
+///
+/// The window outlives any one connection: `:restart` and `:connect` swap
+/// the server inside `NvimSession`, and the last frame stays on screen
+/// until the new server's first flush.
 @MainActor
 final class Session: NSObject, NSWindowDelegate {
     /// The window's size on first launch. After that it keeps the size and
@@ -22,18 +26,14 @@ final class Session: NSObject, NSWindowDelegate {
     private let window: NSWindow
     private let gridView: GridView
     private let statusLabel: NSTextField
-    private var client: NvimClient?
-    /// True from a successful attach until nvim exits.
+    private var nvim: NvimSession?
+    /// True from a successful attach until the session ends.
     private var running = false
     private var version: NvimVersion?
     private var terminating = false
     /// Set once an error is on screen. Redraws then leave the window alone,
     /// so the error stays visible.
     private var showingError = false
-    /// True while `client.start()` is running. An exit that arrives then is
-    /// held, because the startup error explains it better.
-    private var starting = false
-    private var exitDuringStartup: NvimExit?
     private let onCleanExit: () -> Void
     /// Set while the app waits to hear whether a quit goes ahead: true once
     /// nvim exits, false when the user cancels it in nvim.
@@ -99,33 +99,67 @@ final class Session: NSObject, NSWindowDelegate {
     /// Returns true when there is no running nvim to ask and the app can
     /// quit now. Otherwise `answer`, when given, is called later with true
     /// once nvim has exited, or false if the user cancelled.
+    /// A server this window didn't start (`--server`, `:connect`) is
+    /// detached from instead, and keeps running.
     func requestQuit(answer: ((Bool) -> Void)? = nil) -> Bool {
-        guard running, !terminating, let client else { return true }
+        guard running, !terminating, let nvim, let client = nvim.current else { return true }
         if let answer { quitAnswer = answer }
-        send(client.quitKeys)
+        if nvim.ownsServer {
+            send(client.quitKeys)
+        } else {
+            nvim.detach()
+        }
         return false
     }
+
+    /// The servers the switcher offers.
+    func knownServers() async -> [KnownServer] {
+        let current = nvim?.current
+        let environment = self.environment ?? ProcessInfo.processInfo.environment
+        return await ServerDiscovery.list(from: current, environment: environment)
+    }
+
+    /// Moves this window to another server, as `:connect <address>` would.
+    func connect(to address: String) {
+        guard let nvim else { return }
+        if showingError { clearError() }
+        nvim.connect(to: address)
+    }
+
+    /// The server this window is attached to, if any.
+    var currentAddress: String? { nvim?.current?.address }
+
+    /// Where a popup menu over the grid should appear: near the top left.
+    var popupAnchor: (NSView, NSPoint) { (gridView, NSPoint(x: 8, y: gridView.bounds.height - 8)) }
 
     /// Opens files in nvim, for example from Finder or the Dock. Files that
     /// arrive before nvim is running are opened once it is.
     func open(paths: [String]) {
-        if running, let client {
+        if running, let client = nvim?.current {
             client.open(paths: paths)
         } else {
             pendingOpen += paths
         }
     }
 
-    func windowDidBecomeKey(_ notification: Notification) { gridView.windowKeyChanged() }
-    func windowDidResignKey(_ notification: Notification) { gridView.windowKeyChanged() }
+    func windowDidBecomeKey(_ notification: Notification) {
+        gridView.windowKeyChanged()
+        nvim?.setFocus(true)
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        gridView.windowKeyChanged()
+        nvim?.setFocus(false)
+    }
 
     /// Asks nvim for a new grid size. The view keeps drawing the old grid,
     /// anchored top-left, until nvim's `grid_resize` arrives.
     private func resize(columns: Int, rows: Int) {
-        guard running, !showingError, let client else { return }
+        guard running, !showingError, let nvim else { return }
         guard requestedSize?.columns != columns || requestedSize?.rows != rows else { return }
         requestedSize = (columns, rows)
-        client.tryResize(columns: columns, rows: rows)
+        // Also remembered for the next attach after a restart or connect.
+        nvim.tryResize(columns: columns, rows: rows)
     }
 
     /// ⌘W and the close button quit nvim the same way, instead of killing it.
@@ -137,28 +171,37 @@ final class Session: NSObject, NSWindowDelegate {
     func terminate() {
         terminating = true
         gridView.logFrameStats()
-        client?.terminate()
+        nvim?.terminate()
     }
+
+    /// The login-shell environment, once read.
+    private var environment: [String: String]?
 
     private func launch() async {
         // The login shell can take a moment; keep it off the main thread.
         let environment = await Task.detached { LoginEnvironment.read() }.value
+        self.environment = environment
 
-        let executable: URL
-        if let path = arguments.nvimPath {
-            executable = URL(fileURLWithPath: path)
-        } else if let found = NvimLocator.find(environment: environment) {
-            executable = found
+        var options: NvimClient.Options
+        if let server = arguments.server {
+            options = NvimClient.Options(server: server)
+            options.connectRetry = .seconds(2)
         } else {
-            showError("Could not find nvim.\n\nSearched the login-shell PATH:\n\(environment["PATH"] ?? "(empty)")\n\nInstall Neovim \(NvimVersion.minimum) or newer, or pass --nvim <path>.")
-            return
+            let executable: URL
+            if let path = arguments.nvimPath {
+                executable = URL(fileURLWithPath: path)
+            } else if let found = NvimLocator.find(environment: environment) {
+                executable = found
+            } else {
+                showError("Could not find nvim.\n\nSearched the login-shell PATH:\n\(environment["PATH"] ?? "(empty)")\n\nInstall Neovim \(NvimVersion.minimum) or newer, or pass --nvim <path>.")
+                return
+            }
+            options = NvimClient.Options(executable: executable, environment: environment)
+            // Files from Finder that arrived while the login shell ran are opened
+            // like command-line files; later ones wait for the attach.
+            options.files = arguments.files + pendingOpen
+            pendingOpen = []
         }
-
-        var options = NvimClient.Options(executable: executable, environment: environment)
-        // Files from Finder that arrived while the login shell ran are opened
-        // like command-line files; later ones wait for the attach.
-        options.files = arguments.files + pendingOpen
-        pendingOpen = []
         options.recordURL = arguments.recordURL
         options.allowOlderNvim = arguments.allowOldNvim
         options.installClipboard = true
@@ -170,14 +213,17 @@ final class Session: NSObject, NSWindowDelegate {
         // Finder launches start in "/", which is never what you want to edit.
         options.workingDirectory = URL(fileURLWithPath: cwd == "/" ? NSHomeDirectory() : cwd)
 
-        let client: NvimClient
+        let nvim: NvimSession
         let logEvents = arguments.logEvents
-        // Only touched on the model queue, where the client delivers events.
+        // Only touched on the model queue, where the session delivers events.
         let store = ModelStore()
         do {
-            client = try NvimClient(options: options) { [weak self] event in
+            nvim = try NvimSession(options: options) { [weak self] event in
                 Session.log(event, logEvents: logEvents)
-                if case let .redraw(batch) = event {
+                if case let .redraw(batch, fresh) = event {
+                    // A new server redraws everything. Until this batch's flush
+                    // the view keeps showing the old server's last frame.
+                    if fresh { store.model = Model() }
                     store.model.apply(batch)
                     // Only the newest snapshot gets drawn, so one waiting is enough.
                     guard store.offer(store.model) else { return }
@@ -197,47 +243,53 @@ final class Session: NSObject, NSWindowDelegate {
             showError("Could not start recording: \(error)")
             return
         }
-        self.client = client
-        client.setRequestHandler { method, params, reply in
+        self.nvim = nvim
+        nvim.setFocus(window.isKeyWindow)
+        nvim.setRequestHandler { method, params, reply in
             // NSPasteboard belongs to the main thread. nvim waits for the
             // reply; main never waits on nvim, so this can't deadlock.
             DispatchQueue.main.async { reply(Clipboard.handle(method, params)) }
         }
 
-        Log.info("starting \(executable.path) (socket \(options.socketPath))")
+        if let server = options.server {
+            Log.info("attaching to \(server)")
+        } else {
+            Log.info("starting \(options.executable?.path ?? "nvim")")
+        }
         if let url = options.recordURL { Log.info("recording to \(url.path)") }
 
-        starting = true
-        defer { starting = false }
         do {
-            let version = try await client.start()
+            let version = try await nvim.start()
             self.version = version
             running = true
-            Log.info("attached to nvim \(version)")
+            Log.info("attached to nvim \(version) at \(nvim.current?.address ?? "?")")
             if version < NvimVersion.minimum {
                 Log.info("warning: nvim \(version) is older than the supported \(NvimVersion.minimum)")
             }
             if arguments.compare {
                 // Plain stdout, so it can be copied or piped.
-                print("Compare with nvim's own TUI:\n  \(client.compareCommand)")
+                print("Compare with nvim's own TUI:\n  \(nvim.current?.compareCommand ?? "?")")
                 fflush(stdout)
             }
-            if let exit = exitDuringStartup { return handleExit(exit) }
-            // The window may have changed size, or files arrived, during startup.
-            let size = gridView.fittingGridSize
-            resize(columns: size.columns, rows: size.rows)
-            if !pendingOpen.isEmpty {
-                client.open(paths: pendingOpen)
-                pendingOpen = []
-            }
+            afterAttach()
         } catch {
             showError("\(error)")
         }
     }
 
-    private nonisolated static func log(_ event: NvimClient.Event, logEvents: Bool) {
+    /// The window may have changed size, or files arrived, while attaching.
+    private func afterAttach() {
+        let size = gridView.fittingGridSize
+        resize(columns: size.columns, rows: size.rows)
+        if !pendingOpen.isEmpty, let client = nvim?.current {
+            client.open(paths: pendingOpen)
+            pendingOpen = []
+        }
+    }
+
+    private nonisolated static func log(_ event: NvimSession.Event, logEvents: Bool) {
         switch event {
-        case let .redraw(batch):
+        case let .redraw(batch, _):
             if logEvents {
                 for e in batch { Log.event(e.summary) }
             } else {
@@ -250,8 +302,14 @@ final class Session: NSObject, NSWindowDelegate {
             Log.info("notification \(method) \(MsgPackValue.array(params))")
         case let .stderr(line):
             Log.info("nvim stderr: \(line)")
-        case let .exited(exit):
-            Log.info("nvim \(exit)")
+        case let .moving(move):
+            Log.info("moving: \(move)")
+        case let .attached(attachment):
+            Log.info("attached to nvim \(attachment.version) at \(attachment.address ?? "?")")
+        case let .attachFailed(failure):
+            Log.info("\(failure)")
+        case let .ended(disconnect):
+            Log.info("\(disconnect)")
         }
     }
 
@@ -264,40 +322,76 @@ final class Session: NSObject, NSWindowDelegate {
         gridView.present(snapshot)
     }
 
-    private func handle(_ event: NvimClient.Event) {
+    private func handle(_ event: NvimSession.Event) {
         switch event {
         case .redraw:
             // Delivered through `present` instead.
             break
         case let .notification(method, _) where method == NvimClient.quitCancelledMethod:
             answerQuit(false)
-        case .notification, .stderr:
+        case .notification, .stderr, .moving:
             break
-        case let .exited(exit):
-            if starting {
-                exitDuringStartup = exit
-            } else {
-                handleExit(exit)
-            }
+        case .attached:
+            running = true
+            afterAttach()
+        case let .attachFailed(failure):
+            running = false
+            showAttachFailure(failure)
+        case let .ended(disconnect):
+            handleEnd(disconnect)
         }
     }
 
     private func send(_ keys: String) {
         guard running, !showingError else { return }
-        client?.input(keys)
+        nvim?.current?.input(keys)
     }
 
-    private func handleExit(_ exit: NvimExit) {
+    private func handleEnd(_ disconnect: NvimClient.Disconnect) {
         running = false
         // The app is waiting on this exit to finish quitting; let it.
         if quitAnswer != nil { return answerQuit(true) }
         // A startup error already explains why nvim stopped; keep it.
         if showingError { return }
-        if exit.isClean || terminating {
+        if disconnect.isClean || terminating {
+            // `:q` quits the app; `:detach` closes the window and leaves the server running.
             onCleanExit()
         } else {
-            showError("nvim \(exit).\n\nThe session has ended. Close this window to quit.")
+            showError("\(Self.capitalized(disconnect.description)).\n\nThe session has ended. Close this window to quit.")
         }
+    }
+
+    /// Asks whether to go back to the previous server or close the window.
+    private func showAttachFailure(_ failure: NvimSession.AttachFailure) {
+        showError("\(failure).")
+        let alert = NSAlert()
+        alert.messageText = "Could not attach to \(failure.address)"
+        alert.informativeText = failure.message
+        if let previous = failure.previous {
+            alert.addButton(withTitle: "Go Back")
+            alert.informativeText += "\n\nThe previous server (\(previous)) is still running."
+        }
+        alert.addButton(withTitle: "Close Window")
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard let self else { return }
+            if let previous = failure.previous, response == .alertFirstButtonReturn {
+                self.connect(to: previous)
+            } else {
+                self.onCleanExit()
+            }
+        }
+    }
+
+    private static func capitalized(_ s: String) -> String {
+        s.prefix(1).uppercased() + s.dropFirst()
+    }
+
+    /// Takes the error off the window, for a new attach.
+    private func clearError() {
+        showingError = false
+        statusLabel.textColor = .white
+        statusLabel.stringValue = "Attaching…"
+        gridView.isHidden = false
     }
 
     private func answerQuit(_ proceed: Bool) {

@@ -4,17 +4,24 @@ import Foundation
 ///
 /// File layout (all integers big-endian):
 ///
-///     magic    "NPLXREC" + version byte (1)
-///     entries  direction: UInt8      0 = from nvim, 1 = to nvim
+///     magic    "NPLXREC" + version byte (2; version 1 files have no
+///              connection entries and still read)
+///     entries  direction: UInt8      0 = from nvim, 1 = to nvim,
+///                                    2 = a new connection starts here
+///                                        (bytes: the server address)
 ///              timestamp: UInt64     nanoseconds since the recording started
 ///              length:    UInt32
 ///              bytes:     [UInt8]    exactly as read or written
 public enum Recording {
-    public static let magic: [UInt8] = Array("NPLXREC".utf8) + [1]
+    public static let magic: [UInt8] = Array("NPLXREC".utf8) + [2]
+    static let readableVersions: Set<UInt8> = [1, 2]
 
     public enum Direction: UInt8, Sendable {
         case fromNvim = 0
         case toNvim = 1
+        /// Marks a reattach (`:restart`, `:connect`). Later bytes belong to a
+        /// new rpc stream.
+        case connection = 2
     }
 
     public struct Entry: Sendable, Equatable {
@@ -56,7 +63,9 @@ public enum Recording {
     /// writing) is dropped rather than failing the whole file. An unknown
     /// direction byte is corruption, not a cut-off, and always throws.
     public static func decode(_ data: [UInt8], allowTruncatedTail: Bool = true) throws -> [Entry] {
-        guard data.starts(with: magic) else { throw ReadError.notARecording }
+        guard data.count >= magic.count, data.starts(with: magic.dropLast()),
+              readableVersions.contains(data[magic.count - 1])
+        else { throw ReadError.notARecording }
         var entries: [Entry] = []
         var i = magic.count
         func readBig<T: FixedWidthInteger>(_: T.Type) -> T? {
@@ -111,6 +120,11 @@ public final class RecordingWriter: @unchecked Sendable {
             timestamp: DispatchTime.now().uptimeNanoseconds - start,
             bytes: bytes)
         lock.withLock { try? handle.write(contentsOf: Recording.encode(entry)) }
+    }
+
+    /// Marks the start of a new connection, so replay starts a new stream.
+    public func markConnection(address: String) {
+        record(.connection, Array(address.utf8))
     }
 
     public func close() {

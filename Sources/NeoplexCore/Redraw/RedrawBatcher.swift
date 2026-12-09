@@ -51,6 +51,8 @@ extension RedrawEvent {
         case let .modeInfoSet(enabled, modes):
             return "mode_info_set enabled=\(enabled) modes=\(modes.compactMap(\.shortName).joined(separator: ","))"
         case let .modeChange(mode, index): return "mode_change \(mode) \(index)"
+        case let .restart(address, config): return "restart \(address) \(config)"
+        case let .connect(address): return "connect \(address)"
         case let .optionSet(name, value): return "option_set \(name)=\(value)"
         case let .setTitle(t): return "set_title \(String(reflecting: t))"
         case let .setIcon(t): return "set_icon \(String(reflecting: t))"

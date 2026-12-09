@@ -18,7 +18,10 @@ NeoplexCore      (pure Swift, no AppKit; builds and tests on Linux)
                  NvimClient: spawn → client info → version check → ui_attach,
                  then redraw events batched up to each flush
   Servers        known-server list for the switcher: serverlist({info})
-                 from the current server, SSH hosts, socket-dir scan (M4b)
+                 from the current server, SSH hosts, socket-dir scan (M4b,
+                 Nvim/ServerDiscovery.swift)
+                 NvimSession: one window's tie to nvim, replacing its
+                 NvimClient on `restart` and `connect` (M4b)
 
 NeoplexRender    (macOS)
   Renderer       protocol: draw a frozen Model snapshot
@@ -27,7 +30,7 @@ NeoplexRender    (macOS)
   MetalBackend   (M7)
 
 Neoplex.app      (AppKit)
-  Session        one NvimClient and one Model per window
+  Session        one NvimSession and one Model per window
   GridView       hosts a renderer backend (input, IME and mouse from M3)
   App            menus, settings, documents
 ```

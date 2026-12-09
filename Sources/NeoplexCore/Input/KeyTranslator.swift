@@ -65,6 +65,9 @@ public struct KeyTranslator: Sendable {
 
     /// Cmd + one of these keys stays with the app: ⌘Q ⌘W ⌘N ⌘H ⌘M ⌘, ⌘`.
     public static let appShortcutKeys: Set<String> = ["q", "w", "n", "h", "m", ",", "`"]
+    /// Cmd+Shift + one of these keys also stays with the app: ⇧⌘O opens the
+    /// server switcher. Plain ⌘O still goes to nvim.
+    public static let appShiftShortcutKeys: Set<String> = ["o"]
 
     public func translate(_ press: KeyPress) -> KeyAction {
         let mods = press.modifiers
@@ -89,6 +92,10 @@ public struct KeyTranslator: Sendable {
         }
 
         if mods.contains(.command), !mods.contains(.control), Self.appShortcutKeys.contains(plain.lowercased()) {
+            return .appShortcut
+        }
+        if mods.contains(.command), mods.contains(.shift), mods.isDisjoint(with: [.control, .option]),
+           Self.appShiftShortcutKeys.contains(plain.lowercased()) {
             return .appShortcut
         }
         guard chord || metaOption else { return .text }

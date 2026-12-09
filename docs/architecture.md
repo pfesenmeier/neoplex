@@ -16,6 +16,8 @@ NeoplexCore      (pure Swift, no AppKit; builds and tests on Linux)
   Nvim           login-shell env, finding nvim, the child process, and
                  NvimClient: spawn → client info → version check → ui_attach,
                  then redraw events batched up to each flush
+  Servers        known-server list for the switcher: serverlist({info})
+                 from the current server, SSH hosts, socket-dir scan (M4b)
 
 NeoplexRender    (macOS)
   Shaper         cell runs → positioned glyph runs (CoreText)

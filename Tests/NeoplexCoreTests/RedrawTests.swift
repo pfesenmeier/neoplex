@@ -48,6 +48,14 @@ struct RedrawTests {
         ])
     }
 
+    @Test func unsetDefaultColorsDecodeAsNil() {
+        let events = RedrawEvent.decode(redrawParams: [
+            ["default_colors_set", [-1, 0x1C1C1C, -1, -1, -1]],
+        ])
+        #expect(events == [.defaultColorsSet(foreground: nil, background: 0x1C1C1C, special: nil)])
+        #expect(events[0].summary == "default_colors_set fg=unset bg=#1c1c1c sp=unset")
+    }
+
     @Test func modesAndOptions() {
         let events = RedrawEvent.decode(redrawParams: [
             ["mode_info_set", [true, [["name": "normal", "short_name": "n", "cursor_shape": "block", "cell_percentage": 0]]]],

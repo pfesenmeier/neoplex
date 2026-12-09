@@ -1,0 +1,216 @@
+import CoreGraphics
+import Testing
+@testable import NeoplexCore
+@testable import NeoplexRender
+
+/// Draws snapshots into a bitmap and checks pixels, cell by cell.
+struct CoreTextRendererTests {
+    /// One renderer for the whole suite: creating fonts asks macOS's font
+    /// server, and many parallel requests can stall it.
+    /// Safe to share: the renderer holds only immutable fonts and metrics.
+    nonisolated(unsafe) static let shared = CoreTextRenderer(name: "Menlo", size: 14)
+    var renderer: CoreTextRenderer { Self.shared }
+
+    /// A 10x3 grid on a black background with white text.
+    func model(_ extra: [RedrawEvent] = []) -> Model {
+        var m = Model()
+        m.apply([
+            .defaultColorsSet(foreground: 0xFFFFFF, background: 0x000000, special: 0xFF0000),
+            .gridResize(grid: 1, width: 10, height: 3),
+            .gridCursorGoto(grid: 1, row: 2, col: 9),
+        ] + extra + [.flush])
+        return m
+    }
+
+    struct Bitmap {
+        let context: CGContext
+        let cell: CGSize
+        let height: Int
+
+        /// The color at a point inside cell (row, col), given as fractions of the cell.
+        func pixel(row: Int, col: Int, fx: CGFloat = 0.5, fy: CGFloat = 0.5) -> RGBColor {
+            let x = Int((CGFloat(col) + fx) * cell.width)
+            // Bitmap memory starts at the top row.
+            let y = Int((CGFloat(row) + fy) * cell.height)
+            let data = context.data!.assumingMemoryBound(to: UInt8.self)
+            let i = y * context.bytesPerRow + x * 4
+            return RGBColor(data[i]) << 16 | RGBColor(data[i + 1]) << 8 | RGBColor(data[i + 2])
+        }
+
+        /// Every pixel of a cell, row by row, for comparing two drawings of it.
+        func pixels(row: Int, col: Int) -> [RGBColor] {
+            let x0 = Int((CGFloat(col) * cell.width).rounded(.up)), x1 = Int((CGFloat(col + 1) * cell.width).rounded(.down))
+            let y0 = Int((CGFloat(row) * cell.height).rounded(.up)), y1 = Int((CGFloat(row + 1) * cell.height).rounded(.down))
+            let data = context.data!.assumingMemoryBound(to: UInt8.self)
+            var out: [RGBColor] = []
+            for y in y0 ..< y1 {
+                for x in x0 ..< x1 {
+                    let i = y * context.bytesPerRow + x * 4
+                    out.append(RGBColor(data[i]) << 16 | RGBColor(data[i + 1]) << 8 | RGBColor(data[i + 2]))
+                }
+            }
+            return out
+        }
+
+        /// How many pixels in the cell are not `background`.
+        func inked(row: Int, col: Int, background: RGBColor) -> Int {
+            var n = 0
+            for fy in stride(from: 0.05, to: 1, by: 0.1) {
+                for fx in stride(from: 0.05, to: 1, by: 0.1) where pixel(row: row, col: col, fx: fx, fy: fy) != background {
+                    n += 1
+                }
+            }
+            return n
+        }
+    }
+
+    func render(_ m: Model) -> Bitmap {
+        let size = CGSize(width: renderer.cellSize.width * 10, height: renderer.cellSize.height * 3)
+        let ctx = CGContext(
+            data: nil, width: Int(size.width.rounded(.up)), height: Int(size.height.rounded(.up)),
+            bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        // Fill the bitmap exactly, so row 0 sits at the top.
+        ctx.translateBy(x: 0, y: CGFloat(ctx.height) - size.height)
+        renderer.draw(m, in: ctx, size: size)
+        return Bitmap(context: ctx, cell: renderer.cellSize, height: ctx.height)
+    }
+
+    @Test func cellsAreWholePoints() {
+        #expect(renderer.cellSize.width == renderer.cellSize.width.rounded())
+        #expect(renderer.cellSize.height == renderer.cellSize.height.rounded())
+    }
+
+    @Test func adjacentBackgroundsMeetWithoutABlend() {
+        var red = HighlightAttributes()
+        red.background = 0xCC0000
+        let bitmap = render(model([
+            .hlAttrDefine(id: 1, attributes: red),
+            .gridLine(grid: 1, row: 0, colStart: 3, cells: [GridLineCell(text: " ", hlID: 1, repeatCount: 3)], wrap: false),
+        ]))
+        // Every pixel of each cell is one color, edges included.
+        for col in 2 ... 6 {
+            let expected: RGBColor = (3 ..< 6).contains(col) ? 0xCC0000 : 0x000000
+            #expect(bitmap.pixels(row: 0, col: col).allSatisfy { $0 == expected }, "column \(col) has blended pixels")
+        }
+    }
+
+    @Test func backgroundsAndText() {
+        var red = HighlightAttributes()
+        red.background = 0xCC0000
+        let bitmap = render(model([
+            .hlAttrDefine(id: 1, attributes: red),
+            .gridLine(grid: 1, row: 0, colStart: 0, cells: [GridLineCell(text: "M", hlID: 0), GridLineCell(text: " ", hlID: 1, repeatCount: 3)], wrap: false),
+        ]))
+        #expect(bitmap.inked(row: 0, col: 0, background: 0) > 0)
+        #expect(bitmap.pixel(row: 0, col: 1) == 0xCC0000)
+        #expect(bitmap.pixel(row: 0, col: 3) == 0xCC0000)
+        #expect(bitmap.pixel(row: 0, col: 4) == 0x000000)
+        #expect(bitmap.inked(row: 1, col: 0, background: 0) == 0)
+    }
+
+    @Test func cursorReversesItsCell() {
+        let bitmap = render(model())
+        // Cursor at (2, 9) on a blank default cell: filled with the foreground.
+        #expect(bitmap.pixel(row: 2, col: 9) == 0xFFFFFF)
+        #expect(bitmap.pixel(row: 2, col: 8) == 0x000000)
+    }
+
+    @Test func reverseAttributeSwapsColors() {
+        var rev = HighlightAttributes()
+        rev.reverse = true
+        rev.foreground = 0x00FF00
+        let bitmap = render(model([
+            .hlAttrDefine(id: 2, attributes: rev),
+            .gridLine(grid: 1, row: 1, colStart: 0, cells: [GridLineCell(text: " ", hlID: 2)], wrap: false),
+        ]))
+        #expect(bitmap.pixel(row: 1, col: 0) == 0x00FF00)
+    }
+
+    @Test func wideCharacterStaysInItsTwoCells() {
+        let bitmap = render(model([
+            .gridLine(grid: 1, row: 0, colStart: 2, cells: [GridLineCell(text: "漢", hlID: 0), GridLineCell(text: ""), GridLineCell(text: "x")], wrap: false),
+        ]))
+        #expect(bitmap.inked(row: 0, col: 2, background: 0) + bitmap.inked(row: 0, col: 3, background: 0) > 0)
+        #expect(bitmap.inked(row: 0, col: 1, background: 0) == 0)
+        // "x" lands in column 4, whatever advance the fallback font gave 漢.
+        #expect(bitmap.inked(row: 0, col: 4, background: 0) > 0)
+        #expect(bitmap.inked(row: 0, col: 5, background: 0) == 0)
+    }
+
+    @Test func cursorOnAWideCharacterCoversBothCells() {
+        let bitmap = render(model([
+            .gridLine(grid: 1, row: 0, colStart: 2, cells: [GridLineCell(text: "漢", hlID: 0), GridLineCell(text: "")], wrap: false),
+            .gridCursorGoto(grid: 1, row: 0, col: 2),
+        ]))
+        // Corners, where the glyph doesn't reach: the reversed background.
+        #expect(bitmap.pixel(row: 0, col: 2, fx: 0.05, fy: 0.05) == 0xFFFFFF)
+        #expect(bitmap.pixel(row: 0, col: 3, fx: 0.95, fy: 0.95) == 0xFFFFFF)
+        #expect(bitmap.pixel(row: 0, col: 4) == 0x000000)
+        #expect(bitmap.pixel(row: 0, col: 1) == 0x000000)
+    }
+
+    @Test func combiningMarkStaysInItsCell() {
+        let bitmap = render(model([
+            .gridLine(grid: 1, row: 0, colStart: 1, cells: [GridLineCell(text: "e\u{301}", hlID: 0), GridLineCell(text: "x")], wrap: false),
+        ]))
+        #expect(bitmap.inked(row: 0, col: 0, background: 0) == 0)
+        #expect(bitmap.inked(row: 0, col: 1, background: 0) > 0)
+        // "x" still lands in column 2, right after the one-cell é.
+        #expect(bitmap.inked(row: 0, col: 2, background: 0) > 0)
+        #expect(bitmap.inked(row: 0, col: 3, background: 0) == 0)
+    }
+
+    @Test func boldAndItalicUseTheirOwnFaces() {
+        func drawM(bold: Bool, italic: Bool) -> [RGBColor] {
+            var attrs = HighlightAttributes()
+            attrs.bold = bold
+            attrs.italic = italic
+            return render(model([
+                .hlAttrDefine(id: 4, attributes: attrs),
+                .gridLine(grid: 1, row: 0, colStart: 0, cells: [GridLineCell(text: "M", hlID: 4)], wrap: false),
+            ])).pixels(row: 0, col: 0)
+        }
+        let faces = [drawM(bold: false, italic: false), drawM(bold: true, italic: false),
+                     drawM(bold: false, italic: true), drawM(bold: true, italic: true)]
+        #expect(Set(faces.map { $0.description }).count == 4, "some faces drew the same glyph")
+        // Bold has more ink than regular.
+        #expect(faces[1].filter { $0 != 0 }.count > faces[0].filter { $0 != 0 }.count)
+    }
+
+    @Test func strikethroughCrossesTheMiddleInTheForeground() {
+        var attrs = HighlightAttributes()
+        attrs.strikethrough = true
+        attrs.foreground = 0x00FF00
+        let bitmap = render(model([
+            .hlAttrDefine(id: 5, attributes: attrs),
+            .gridLine(grid: 1, row: 1, colStart: 0, cells: [GridLineCell(text: " ", hlID: 5, repeatCount: 3)], wrap: false),
+        ]))
+        for col in 0 ..< 3 {
+            let hits = stride(from: 0.3, to: 0.8, by: 0.02).filter { bitmap.pixel(row: 1, col: col, fy: $0) == 0x00FF00 }
+            #expect(!hits.isEmpty, "no strike line in column \(col)")
+        }
+        #expect(bitmap.inked(row: 1, col: 3, background: 0) == 0)
+    }
+
+    @Test func everyUnderlineStyleDrawsInTheSpecialColor() {
+        for style in [HighlightAttributes.Underline.underline, .undercurl, .underdouble, .underdotted, .underdashed] {
+            var attrs = HighlightAttributes()
+            attrs.underline = style
+            attrs.special = 0x0000FF
+            let bitmap = render(model([
+                .hlAttrDefine(id: 3, attributes: attrs),
+                .gridLine(grid: 1, row: 0, colStart: 0, cells: [GridLineCell(text: " ", hlID: 3, repeatCount: 4)], wrap: false),
+            ]))
+            var blue = 0
+            for col in 0 ..< 4 {
+                for fy in stride(from: 0.5, to: 1, by: 0.02) where bitmap.pixel(row: 0, col: col, fx: 0.5, fy: fy) != 0 {
+                    blue += 1
+                }
+            }
+            #expect(blue > 0, "\(style) drew nothing")
+            // Every pixel, not a sample grid: a spill can be a single pixel row.
+            #expect(bitmap.pixels(row: 1, col: 0).allSatisfy { $0 == 0 }, "\(style) spilled into the next row")
+        }
+    }
+}

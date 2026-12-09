@@ -1,19 +1,28 @@
 import AppKit
 import NeoplexCore
+import NeoplexRender
 
-/// One window and the nvim process behind it.
+/// One window, its grid model and the nvim process behind it.
 ///
-/// Nothing is rendered yet (that is M2). The window shows the connection
-/// state, and redraw events are logged to stdout.
+/// Redraw batches are applied to the model on the model queue. At each
+/// flush a snapshot of the model is handed to the main thread for drawing;
+/// if main hasn't taken the last one yet, the newer one replaces it.
 @MainActor
 final class Session {
+    /// Fixed until M4 makes the window resizable.
+    static let columns = 80
+    static let rows = 24
+
     private let arguments: AppArguments
     private let window: NSWindow
+    private let gridView: GridView
     private let statusLabel: NSTextField
     private var client: NvimClient?
     private var version: NvimVersion?
-    private var flushCount = 0
     private var terminating = false
+    /// Set once an error is on screen. Redraws then leave the window alone,
+    /// so the error stays visible.
+    private var showingError = false
     private let onCleanExit: () -> Void
 
     /// - Parameter onCleanExit: called when nvim exits normally (`:q`).
@@ -21,12 +30,20 @@ final class Session {
         self.arguments = arguments
         self.onCleanExit = onCleanExit
 
+        gridView = GridView(renderer: CoreTextRenderer())
+        let size = gridView.size(columns: Self.columns, rows: Self.rows)
+        gridView.frame = NSRect(origin: .zero, size: size)
+        gridView.autoresizingMask = [.width, .height]
+
+        // Shown over the grid while starting and after an error.
         statusLabel = NSTextField(wrappingLabelWithString: "Starting nvim…")
         statusLabel.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
+        statusLabel.textColor = .white
         statusLabel.isSelectable = true
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        let content = NSView()
+        let content = NSView(frame: gridView.frame)
+        content.addSubview(gridView)
         content.addSubview(statusLabel)
         NSLayoutConstraint.activate([
             statusLabel.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 20),
@@ -35,7 +52,7 @@ final class Session {
         ])
 
         window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 720, height: 420),
+            contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered,
             defer: false)
@@ -53,6 +70,7 @@ final class Session {
     /// Stops nvim when the app quits. M13b replaces this with `:confirm qa`.
     func terminate() {
         terminating = true
+        gridView.logFrameStats()
         client?.terminate()
     }
 
@@ -74,16 +92,34 @@ final class Session {
         options.files = arguments.files
         options.recordURL = arguments.recordURL
         options.allowOlderNvim = arguments.allowOldNvim
+        options.columns = Self.columns
+        options.rows = Self.rows
         let cwd = FileManager.default.currentDirectoryPath
         // Finder launches start in "/", which is never what you want to edit.
         options.workingDirectory = URL(fileURLWithPath: cwd == "/" ? NSHomeDirectory() : cwd)
 
         let client: NvimClient
+        let logEvents = arguments.logEvents
+        // Only touched on the model queue, where the client delivers events.
+        let store = ModelStore()
         do {
             client = try NvimClient(options: options) { [weak self] event in
-                // Logging happens on the model queue; UI updates hop to main.
-                Session.log(event, logEvents: self?.arguments.logEvents ?? false)
-                Task { @MainActor in self?.handle(event) }
+                Session.log(event, logEvents: logEvents)
+                if case let .redraw(batch) = event {
+                    store.model.apply(batch)
+                    // Only the newest snapshot gets drawn, so one waiting is enough.
+                    guard store.offer(store.model) else { return }
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated {
+                            if let snapshot = store.take() { self?.present(snapshot) }
+                        }
+                    }
+                    return
+                }
+                // DispatchQueue.main keeps events in order; a Task per event would not.
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated { self?.handle(event) }
+                }
             }
         } catch {
             showError("Could not start recording: \(error)")
@@ -106,7 +142,6 @@ final class Session {
                 print("Compare with nvim's own TUI:\n  \(client.compareCommand)")
                 fflush(stdout)
             }
-            updateStatus()
         } catch {
             showError("\(error)")
         }
@@ -132,12 +167,20 @@ final class Session {
         }
     }
 
+    private func present(_ snapshot: Model) {
+        guard !showingError else { return }
+        statusLabel.isHidden = true
+        // nvim sends an empty title, for example when 'title' is turned off.
+        let title = snapshot.title.isEmpty ? "Neoplex" : snapshot.title
+        if window.title != title { window.title = title }
+        gridView.present(snapshot)
+    }
+
     private func handle(_ event: NvimClient.Event) {
         switch event {
-        case let .redraw(batch):
-            flushCount += 1
-            for case let .setTitle(title) in batch where !title.isEmpty { window.title = title }
-            updateStatus()
+        case .redraw:
+            // Delivered through `present` instead.
+            break
         case .notification, .stderr:
             break
         case let .exited(exit):
@@ -149,24 +192,42 @@ final class Session {
         }
     }
 
-    private func updateStatus() {
-        guard let client else { return }
-        statusLabel.textColor = .labelColor
-        statusLabel.stringValue = """
-            Attached to nvim \(version.map(String.init(describing:)) ?? "?") (pid \(client.process.processIdentifier))
-            Redraw batches received: \(flushCount)
-
-            Nothing is drawn yet: the grid arrives in M2.
-            Drive this session from a terminal with:
-
-              \(client.compareCommand)
-            """
-    }
-
     private func showError(_ message: String) {
         Log.error(message.replacingOccurrences(of: "\n\n", with: " "))
+        showingError = true
         statusLabel.textColor = .systemRed
         statusLabel.stringValue = message
+        statusLabel.isHidden = false
+        // Draw the error on the window background, not over the last frame.
+        gridView.isHidden = true
         window.makeKeyAndOrderFront(nil)
+    }
+}
+
+/// The model a session's events are applied to, and the snapshot waiting
+/// for the main thread.
+///
+/// `model` is only touched on the client's model queue and `pending` only
+/// under `lock`, which is what makes the unchecked Sendable safe.
+private final class ModelStore: @unchecked Sendable {
+    var model = Model()
+    private let lock = NSLock()
+    private var pending: Model?
+
+    /// Stores the newest snapshot. Returns true when none was waiting, so
+    /// the caller has to schedule the main-thread hop that takes it.
+    func offer(_ snapshot: Model) -> Bool {
+        lock.withLock {
+            defer { pending = snapshot }
+            return pending == nil
+        }
+    }
+
+    /// Takes the waiting snapshot, leaving none.
+    func take() -> Model? {
+        lock.withLock {
+            defer { pending = nil }
+            return pending
+        }
     }
 }

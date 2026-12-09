@@ -101,6 +101,18 @@ session through `--compare`.
 - Window size is fixed for now.
 - Record frame times as the performance baseline for M7.
 
+**Status (2026-12-08):** built. The grid model is `NeoplexCore/Model`,
+the CoreText backend is `NeoplexRender`. Recordings in `Tests/Fixtures`
+replay to their committed snapshots and match the screen text nvim
+reported while recording. First baseline (debug build, 80x24, full redraw
+per frame, nvim 0.12.7): p50 6.1ms, p95 11.3ms. This counts only CPU
+time inside `GridView.draw(_:)`, not layer upload or compositing, so it
+leaves out where Metal will differ most. Before M7, measure again from a
+release build, and measure Metal at the same point plus the full frame
+time. Checked by eye with the
+author's own config and colorscheme; the three-colorscheme comparison
+against the terminal is still to do.
+
 **Exit test:** `neoplex some/file.swift` looks the same as the terminal
 (check with `--compare`) for three colorschemes, including one that uses
 undercurl. Recorded sessions replay to the expected grid snapshots.
@@ -231,6 +243,21 @@ attempt. Never leave the old server running after a successful restart
 events against `:h ui-event-restart` and `:h :connect` when bumping the
 minimum Neovim version; they changed between 0.12 and 0.13.
 
+Also from plex.nvim's leaked test servers (2026-12-08, nvim 0.12.7 and
+0.13-dev alike):
+- A server's socket accepts connections **before its config has
+  finished loading**. "The socket answers" does not mean "ready".
+- A **notification** sent to a server that is still starting, on a
+  channel closed right after, is dropped: a `qa!` sent that way never
+  runs. A **request** is held until startup ends and then runs. Send
+  anything that matters as a request, and keep the channel open until
+  the answer (or the close) comes back.
+- While a server is busy starting, new connections can be refused. A
+  refused connect is not proof the server is gone: check the process
+  (or wait for its channel to close) before treating it as stopped, and
+  never delete the socket of a server that may still be running, or it
+  can never be reached again.
+
 > **Gate A:** Neoplex is your editor for a full day. Write down every
 > moment you went back to the terminal. That list decides what comes next.
 
@@ -282,7 +309,8 @@ have to be pixel-smooth.
 ### M7. Metal renderer
 **Goal:** a GPU backend that produces the same frames as CoreText, faster.
 
-**Before starting:** compare M2's frame-time baseline against a target
+**Before starting:** compare M2's frame-time baseline (re-measured from a
+release build, see M2) against a target
 (for example, 99th-percentile under 4 ms at 120 Hz). If CoreText with
 per-row caching already meets it, decide whether M8 and M9b still need
 Metal. They probably do.

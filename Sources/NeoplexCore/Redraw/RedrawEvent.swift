@@ -106,7 +106,8 @@ public enum RedrawEvent: Sendable, Equatable {
     case flush
 
     // Highlights
-    case defaultColorsSet(foreground: RGBColor, background: RGBColor, special: RGBColor)
+    /// A nil color is one nvim sent as -1: no color set, use the built-in default.
+    case defaultColorsSet(foreground: RGBColor?, background: RGBColor?, special: RGBColor?)
     case hlAttrDefine(id: Int, attributes: HighlightAttributes)
     case hlGroupSet(name: String, id: Int)
 
@@ -207,10 +208,9 @@ extension RedrawEvent {
         case "default_colors_set":
             guard let fg = a[safe: 0]?.int64Value, let bg = a[safe: 1]?.int64Value, let sp = a[safe: 2]?.int64Value
             else { return bad }
-            return .defaultColorsSet(
-                foreground: RGBColor(truncatingIfNeeded: fg),
-                background: RGBColor(truncatingIfNeeded: bg),
-                special: RGBColor(truncatingIfNeeded: sp))
+            // nvim sends -1 for a color that is not set, e.g. after `:hi clear Normal`.
+            func color(_ value: Int64) -> RGBColor? { value < 0 ? nil : RGBColor(truncatingIfNeeded: value) }
+            return .defaultColorsSet(foreground: color(fg), background: color(bg), special: color(sp))
         case "hl_attr_define":
             guard let id = int(0), let rgb = a[safe: 1], rgb.mapValue != nil else { return bad }
             return .hlAttrDefine(id: id, attributes: HighlightAttributes(rgb))

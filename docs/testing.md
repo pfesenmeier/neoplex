@@ -6,11 +6,22 @@
   `(timestamp, length, bytes)`. Also record outgoing input in the same file,
   marked by direction, so a bug can be reproduced end to end.
 - `neoplex-replay <file>` (a CLI in `NeoplexCore`) feeds the bytes through
-  decode → model and prints a **text snapshot** of every grid at each
-  `flush`: characters, plus a compact highlight-id map.
+  decode → model and prints a **text snapshot** of every grid after the
+  last `flush` (`--every` for each flush, `--events` for the raw events):
+  characters, plus a compact highlight-id map and the highlights in use.
 - Rendering bugs become test cases: save the recording under
   `Tests/Fixtures/`, commit the expected snapshot, and the test fails if
-  the model changes. These tests need no GUI and run on Linux CI.
+  the model changes. These tests need no GUI. On Linux,
+  `Package.swift` leaves out the macOS-only targets, so `swift test` runs
+  just the core tests there. There is no Linux CI job yet.
+- `ReplayFixtureTests` holds the scenarios. `NEOPLEX_RECORD_FIXTURES=1
+  scripts/test.sh --filter ReplayFixtureTests` records them again with the
+  local nvim in one run. It saves the recording, what nvim says is on
+  screen (`screenstring()`, the `.screen` file) and the replayed
+  `.snapshot`, so the replayed model is checked against nvim and not only
+  against itself. `NEOPLEX_UPDATE_SNAPSHOTS=1` rewrites only the
+  `.snapshot` files from the existing recordings, for when the snapshot
+  format or the model changes. Read the diff before committing.
 - Once there are two backends (M7), recordings also produce **image
   snapshots** on macOS, so CoreText and Metal frames can be diffed.
 
@@ -43,6 +54,11 @@ and recording.
 
 - msgpack: round-trips, plus fuzzing (truncated input, huge lengths,
   unknown ext types).
+- Grid model: `grid_line` repeats, omitted hl ids and wide-character
+  halves, `grid_scroll` in both directions and in sub-regions, resize.
+- CoreText backend (`NeoplexRenderTests`, macOS only): draws into a bitmap
+  and checks pixels per cell: backgrounds, reverse, the cursor, wide
+  characters and every underline style.
 - Key translation: a table of `NSEvent` descriptions → expected
   `nvim_input` strings, covering escaping, modifiers, Option-as-Meta, and
   non-US layouts.

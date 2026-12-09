@@ -1,0 +1,52 @@
+cursor grid=1 row=5 col=0 mode=normal
+colors fg=#ebdbb2 bg=#1c1c1c sp=#ff0000
+grid 1 80x24
+|line 001 combining é and tab    end                                             |
+|line 002 long text long text long text long text long text long text long text l|
+|ong text long text long text long text long text                                |
+|line 003 emoji 🙂 x                                                             |
+|line 004 plain                                                                  |
+|line 005        wide 漢字かな and more                                          | <
+|line 006 combining é and tab    end                                             |
+|line 007 long text long text long text long text long text long text long text l|
+|ong text long text long text long text long text                                |
+|line 008 emoji 🙂 x                                                             |
+|line 009 plain                                                                  |
+|line 010        wide 漢字かな and more                                          |
+|line 011 combining é and tab    end                                             |
+|line 012 long text long text long text long text long text long text long text l|
+|ong text long text long text long text long text                                |
+|line 013 emoji 🙂 x                                                             |
+|line 014 plain                                                                  |
+|line 015        wide 漢字かな and more                                          |
+|line 016 combining é and tab    end                                             |
+|line 017 long text long text long text long text long text long text long text l|
+|ong text long text long text long text long text                                |
+|line 018 emoji 🙂 x                                                             |
+|sample.txt                                                    5,1            Top|
+|                                                                                |
+hl 0: 183×35 0×45
+hl 1: 184×80
+hl 2: 184×49 0×31
+hl 3: 185×19 0×61
+hl 4: 186×14 0×66
+hl 5: 193×38 133×42
+hl 6: 188×35 0×45
+hl 7: 189×80
+hl 8: 189×49 0×31
+hl 9: 190×19 0×61
+hl 10: 191×14 0×66
+hl 22: 168×80
+hl 23: 1×80
+attr 1: (default)
+attr 133: bg=#303030
+attr 168: fg=#504945 bg=#ebdbb2 bold reverse
+attr 183: fg=#ff8800 bold
+attr 184: italic
+attr 185: reverse
+attr 186: strikethrough
+attr 188: sp=#ff0000 undercurl
+attr 189: sp=#00ff00 underdouble
+attr 190: underdotted
+attr 191: sp=#0088ff underdashed
+attr 193: bg=#303030 underline

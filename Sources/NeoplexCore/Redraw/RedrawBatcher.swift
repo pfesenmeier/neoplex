@@ -46,7 +46,8 @@ extension RedrawEvent {
             if let u = attrs.underline { parts.append(u.rawValue) }
             return "hl_attr_define " + parts.joined(separator: " ")
         case let .defaultColorsSet(fg, bg, sp):
-            return "default_colors_set fg=#\(hex(fg)) bg=#\(hex(bg)) sp=#\(hex(sp))"
+            func show(_ c: RGBColor?) -> String { c.map { "#" + hex($0) } ?? "unset" }
+            return "default_colors_set fg=\(show(fg)) bg=\(show(bg)) sp=\(show(sp))"
         case let .modeInfoSet(enabled, modes):
             return "mode_info_set enabled=\(enabled) modes=\(modes.compactMap(\.shortName).joined(separator: ","))"
         case let .modeChange(mode, index): return "mode_change \(mode) \(index)"
@@ -68,7 +69,7 @@ extension RedrawEvent {
     }
 }
 
-private func hex(_ color: RGBColor) -> String {
+func hex(_ color: RGBColor) -> String {
     let s = String(color, radix: 16)
     return String(repeating: "0", count: max(0, 6 - s.count)) + s
 }

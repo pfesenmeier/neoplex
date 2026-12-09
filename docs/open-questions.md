@@ -1,0 +1,22 @@
+# Open questions
+
+Decisions the roadmap depends on. Each one lists the milestone it blocks
+and a recommendation. Once a question is decided, record the answer and
+the date here.
+
+| # | Question | Blocks | Recommendation |
+|---|----------|--------|----------------|
+| 1 | Minimum Neovim version | M1 | The latest stable release when work starts. Check `:h news` for UI protocol changes, especially `ext_messages`. |
+| 2 | Minimum macOS version | M1 (M7) | macOS 14, for `NSView.displayLink`. |
+| 3 | Bundle nvim or find it on PATH? | M1, M13d | Find it on PATH first, using the login-shell environment. Add an optional bundled copy later. Bundling affects signing and entitlements. |
+| 4 | Write a msgpack codec or use a library? | M1 | Write one. It's small, has no dependency, and you control it for replay. |
+| 5 | Which Cmd shortcuts does the app keep? | M3 | ⌘Q ⌘W ⌘N ⌘H ⌘M ⌘, ⌘`. Everything else goes to nvim as `<D-…>`. |
+| 6 | Multiple windows: one process per window, or one shared process? | M1 (shape), M13c | One process per window. Simpler and isolated. One shared process (several UIs on one nvim) forces every window to the same grid size, which is wrong for a GUI. |
+| 7 | Float border policy (should match Rex pane chrome) | M9 | Recommended default: (b). Rex's Float Pane gives a floating pane the same card look, which (b) matches best. **(a)** Leave borders as nvim draws them; only add a native shadow. **(b)** Native shadow and rounded clip around the float's grid; leave character borders. **(c)** On `win_float_pos`, query `nvim_win_get_config`; when `border` is set, draw it natively and strip the border cells. Fragile: Telescope-style plugins draw borders as text. |
+| 8 | Titlebar tabs: tabpages or buffers? | M11 | Tabpages, matching Neovim. A bufferline-style mode can come later. |
+| 9 | Statusline plugin protocol | M12 | Write `docs/statusline-protocol.md`: segment schema, update triggers, how the GUI is detected. |
+| 10 | Visual design / mockup | M8, M9c | Rex is the touch point ([design/rex.md](design/rex.md)). Its settings are now documented from the official docs; fill in the "still to capture" checklist (defaults, pixel sizes) before M8. |
+| 11 | ext_messages and noice.nvim | M10c | Detect noice and leave messages alone while it's active. |
+| 12 | Update mechanism | M13d | Sparkle. |
+| 13 | Do multigrid (M9) before window polish (M8)? | M8 | Yes. Nearly every Rex setting (pane style, padding, active edge, inactive opacity, headers) is per pane, so it needs multigrid. Window material and color scheme are the only window-level parts. Metal (M7) can still come first. |
+| 14 | Sessions that survive quitting the app (Rex-style client/server)? | M1 (shape), later | Rex for Mac runs a local Rex server and is a client of it; other clients connect over a Unix socket, SSH or Tailscale. Not for v1. Keep `Session` able to attach to an existing `--listen` socket so this stays possible. |

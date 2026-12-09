@@ -1,0 +1,46 @@
+# Testing strategy
+
+## 1. Record and replay (from M1)
+
+- `--record <file>` appends every byte read from nvim's stdout, framed as
+  `(timestamp, length, bytes)`. Also record outgoing input in the same file,
+  marked by direction, so a bug can be reproduced end to end.
+- `neoplex-replay <file>` (a CLI in `NeoplexCore`) feeds the bytes through
+  decode → model and prints a **text snapshot** of every grid at each
+  `flush`: characters, plus a compact highlight-id map.
+- Rendering bugs become test cases: save the recording under
+  `Tests/Fixtures/`, commit the expected snapshot, and the test fails if
+  the model changes. These tests need no GUI and run on Linux CI.
+- Once there are two backends (M7), recordings also produce **image
+  snapshots** on macOS, so CoreText and Metal frames can be diffed.
+
+## 2. Compare against the terminal (from M1)
+
+Start the embedded nvim with `--listen <socket>`. Then, in any terminal:
+
+```sh
+nvim --server <socket> --remote-ui
+```
+
+That attaches Neovim's own TUI to **the same session**, so both UIs show
+the same state as you type. `--compare` prints, or launches, this command
+in Terminal.
+
+Catch: with several UIs attached, Neovim uses the **smallest** grid size.
+Make the terminal at least as large as the Neoplex window, or expect the
+GUI grid to shrink while comparing.
+
+## 3. Unit tests
+
+- msgpack: round-trips, plus fuzzing (truncated input, huge lengths,
+  unknown ext types).
+- Key translation: a table of `NSEvent` descriptions → expected
+  `nvim_input` strings, covering escaping, modifiers, Option-as-Meta, and
+  non-US layouts.
+- `guifont` parsing.
+
+## 4. Manual exit tests
+
+Each milestone in [roadmap.md](roadmap.md) has an exit test. Record the
+date and Neovim version when one passes, so later regressions are easier
+to place.

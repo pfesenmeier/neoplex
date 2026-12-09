@@ -178,6 +178,29 @@ struct LoginEnvironmentTests {
         #expect(!alive)
     }
 
+    /// Launched from a terminal, an interactive shell sharing that terminal gets
+    /// stopped by job control and only ends at the timeout. The shell must run
+    /// in its own session, with no controlling terminal.
+    @Test func shellRunsInItsOwnSessionWithoutATerminal() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("neoplex-shell-\(UUID())")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let shell = dir.appendingPathComponent("report.sh")
+        try """
+            #!/bin/sh
+            printf '%s\\0' __NEOPLEX_ENV_START__
+            printf 'PATH=/report\\0STAT=%s\\0TTY=%s\\0' "$(/bin/ps -o stat= -p $$)" "$(/bin/ps -o tty= -p $$)"
+            """
+            .write(to: shell, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: shell.path)
+
+        let env = LoginEnvironment.read(shell: shell.path, timeout: 5, fallback: ["PATH": "fallback"])
+        #expect(env["PATH"] == "/report")
+        // `s` in the state column marks a session leader; `??` means no controlling terminal.
+        #expect(env["STAT"]?.contains("s") == true)
+        #expect(env["TTY"]?.trimmingCharacters(in: .whitespaces) == "??")
+    }
+
     @Test func versionOrdering() {
         let v = NvimVersion(apiInfo: [1, ["version": ["major": 0, "minor": 13, "patch": 0, "prerelease": true]]])
         #expect(v == NvimVersion(major: 0, minor: 13, patch: 0, prerelease: true))

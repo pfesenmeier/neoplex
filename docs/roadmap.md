@@ -25,12 +25,18 @@ misses one of them is not done, whatever the milestones say.
    channel as a crash) or handle them with a visible flash, a lost window
    size or lost state. In Neoplex the window stays open, keeps its size
    and position, and reattaches without a crash dialog. `:detach` closes
-   the window quietly and leaves the server running. See M4b.
+   the window quietly and leaves the server running. `:connect` with no
+   argument, and `ssh://` addresses, work too. See M4b.
 2. **A custom tab bar in the window chrome**, horizontal or vertical,
    that looks like browser tabs, in the spirit of Rex's toolbar
    ([design/rex.md](design/rex.md)). It is drawn natively, not as a text
-   row in the grid. See M11.
-3. **A slick native status bar**, plus a plugin API so the status bar
+   row in the grid. The chrome can show and hide the bar, and you can
+   click and cycle through tabs. See M11.
+3. **A server switcher in the chrome** that lists the Neovim servers
+   Neovim knows about (`serverlist({info = true})`, plus SSH hosts, the
+   same list `:connect` shows) and connects to one with a click. See
+   M4b and M11.
+4. **A slick native status bar**, plus a plugin API so the status bar
    (and the tab bar) can be customized from Lua, by your config and by
    third-party plugins. See M12.
 
@@ -155,20 +161,48 @@ to nvim, and that is cheaper to build in now than to retrofit.
 - `Session` owns the window and the model; the nvim connection inside it
   can be replaced. A closed channel only means "exit" or "crash" when no
   `restart` or `connect` event came before it.
-- **`restart` event** (`["restart", listen_addr]`): wait for the old
-  channel to close, connect to `listen_addr`, send `nvim_set_client_info`
-  and `nvim_ui_attach` with the window's current size and the same
-  `ext_*` options. Keep drawing the last frame until the new server's
-  first `flush`, so there is no blank flash. Handle `:restart!` and
-  `:restart +cmd` the same way.
-- **`connect` event** (`["connect", server_addr]`): attach to the server
-  at `server_addr` with the current size. If it can't be reached, show an
-  error in the window and offer to go back to the previous server (if it
-  is still running) or close.
+- **`restart` event** (`["restart", listen_addr, chan_config]`, the
+  0.13 form): wait for the old channel to close, connect to
+  `listen_addr`, call `nvim_chan_set(0, chan_config)` on the new server
+  (this carries over `:detach!` and the stored `addr`), then send
+  `nvim_set_client_info` and `nvim_ui_attach` with the window's current
+  size and the same `ext_*` options. Keep drawing the last frame until
+  the new server's first `flush`, so there is no blank flash. `:restart`
+  restores the session (layout, buffers); `:restart!` doesn't; `ZR` and
+  `:restart +cmd` go through the same path.
+- **`connect` event** (`["connect", server_addr]`): connect to
+  `server_addr`, call `nvim_chan_set()` with `addr = server_addr` (so a
+  later `:restart` reconnects through it), and attach with the current
+  size. If it can't be reached, show an error in the window and offer to
+  go back to the previous server (if it is still running) or close.
+  Note that in 0.13 `:connect` stops the old server when this was its
+  only UI, unless the UI is detachable, and `:connect!` no longer exists.
+- **`:connect` with no argument** shows a `vim.ui.select()` menu of the
+  servers from `serverlist()` plus hosts from `~/.ssh/config`, ordered
+  by last activity. It must work out of the box. `neoplex.nvim` (M12)
+  can later route it to the native switcher.
+- **`ssh://` addresses** (`:connect ssh://host`, `remote-ssh`): Neovim
+  runs the remote server and the GUI gets a `connect` event for an
+  address it can reach. Check what that address looks like (a local
+  tunnel socket) and make `:restart` on a remote server reconnect.
 - **`:detach`**: the server closes the channel without a lifecycle
   event first. Close the window without an error, and leave the server
   running. Tell `:detach` apart from a crash by the process still being
-  alive and its socket still answering.
+  alive and its socket still answering. `:detach!` marks this UI as
+  detachable, so an unexpected disconnect (a crash of Neoplex, a dropped
+  SSH tunnel) leaves the server running to reconnect to.
+- **Server discovery:** ask the current server for
+  `serverlist({info = true})`, which returns each known server's `addr`,
+  `pid`, `own` and `active` (its `v:useractive`), and merge in SSH hosts
+  from `~/.ssh/config`. When no server is connected (at launch, or after
+  a failed connect), scan Neovim's socket directory
+  (`${XDG_RUNTIME_DIR:-$TMPDIR}nvim.$USER/*/nvim.*.0`) instead. The model
+  for this list lives in `NeoplexCore` so the switcher (M11), the menu bar
+  and the command line share it.
+- **A minimal switcher now:** a menu item and shortcut that list the
+  known servers, mark the current one, and connect on selection by
+  running `:connect <addr>` (so nvim's own rules about stopping or
+  keeping the old server apply). M11 turns it into chrome.
 - Reset per-connection state on every reattach: highlight table, grids,
   mode info, options, `ext_tabline` and status bar state, and the RPC
   request ids. Settings and window geometry carry over.
@@ -182,7 +216,10 @@ to nvim, and that is cheaper to build in now than to retrofit.
 open: the window never closes, flashes empty, changes size or shows an
 error, and the layout comes back each time (with `:restart!` it comes
 back empty). `:restart +qall!` with unsaved changes discards them and
-restarts. `:connect` to a second `nvim --listen` server, then back.
+restarts. `:detach!` survives `:restart`. `:connect` to a second
+`nvim --listen` server, then back. Bare `:connect` lists both servers
+in activity order. `:connect ssh://<host>` works, and `:restart` there
+reconnects. The switcher menu lists the same servers as `:connect`.
 `:detach`, then `neoplex --server <addr>` gets you the same session.
 `kill -9` on nvim still shows the crash error from M1.
 
@@ -190,7 +227,9 @@ restarts. `:connect` to a second `nvim --listen` server, then back.
 close together, and the new server may not be listening yet when the
 event arrives: retry the socket briefly instead of failing on the first
 attempt. Never leave the old server running after a successful restart
-(the "dangling process" the Neovim docs warn about).
+(the "dangling process" the Neovim docs warn about). Re-check these
+events against `:h ui-event-restart` and `:h :connect` when bumping the
+minimum Neovim version; they changed between 0.12 and 0.13.
 
 > **Gate A:** Neoplex is your editor for a full day. Write down every
 > moment you went back to the terminal. That list decides what comes next.
@@ -345,9 +384,9 @@ breaks.
 
 ### M11. Tab bar in the window chrome
 **Goal:** a native tab bar that looks like browser tabs, horizontal or
-vertical, part of the window chrome (hard requirement 2). Rex's toolbar
-and tabs are the model ([design/rex.md](design/rex.md), "Toolbar and
-tabs").
+vertical, part of the window chrome, plus the server switcher (hard
+requirements 2 and 3). Rex's toolbar and tabs are the model
+([design/rex.md](design/rex.md), "Toolbar and tabs").
 
 **Scope**
 - Attach with `ext_tabline`, so nvim stops drawing its own tabline row.
@@ -363,10 +402,25 @@ tabs").
   colorscheme, like the rest of the chrome (M8). Horizontal tabs can
   fill the available space or keep a fixed width and scroll when there
   are too many.
+- **Show and hide:** a toolbar button, a menu item (View → Show Tab
+  Bar) and a shortcut toggle the bar. Settings: Always, Only with more
+  than one tab (like `showtabline=1`), or Never. Hiding the bar gives the
+  space back to the grid.
 - **Interaction:** click to switch, middle-click or the close button to
   close, drag to reorder (mapped to `:tabmove`), double-click the empty
   area for `:tabnew`, and a context menu. Every action goes through
   nvim, so the bar always shows nvim's state.
+- **Cycling through tabs:** next/previous buttons or a scroll on the
+  bar, ⌃Tab / ⌃⇧Tab (mapped to `gt` / `gT` unless your config maps
+  them), and a tab overview (a menu or popover listing every tab) for
+  jumping straight to one when there are too many to see.
+- **Server switcher:** a control in the chrome (next to the tabs, or at
+  the top of a vertical sidebar) that shows which server this window is
+  attached to and opens a list of known servers and SSH hosts from M4b's
+  discovery, ordered by last activity, with the current one marked.
+  Picking one runs `:connect <addr>`. The list also offers "New server"
+  (a fresh embedded nvim in a new window) and "Detach". It
+  refreshes when opened, so servers started elsewhere show up.
 - **Customizable from Lua:** by default a tab shows what `ext_tabline`
   sends. Through `neoplex.nvim` (M12), a config or plugin can override a
   tab's label, icon, color and badge (for example the diagnostics count
@@ -378,13 +432,16 @@ tabs").
 
 **Exit test:** open, close, reorder and switch with the mouse and with
 `gt`, `:tabnew`, `:tabclose`, in each of the four positions. Twenty tabs
-in a horizontal bar and in a vertical sidebar stay usable. A tab label
+in a horizontal bar and in a vertical sidebar stay usable, and the tab
+overview reaches any of them. Toggling the bar resizes the grid
+cleanly. With three `nvim --listen` servers running, the switcher lists
+all three in activity order and connects to each one. A tab label
 and icon set from Lua show up and stay correct across switching tabs and
 `:restart`.
 
 ### M12. Native status bar and plugin API
 **Goal:** a slick native status bar that you, and other plugins, can
-customize from Lua (hard requirement 3).
+customize from Lua (hard requirement 4).
 
 **Prerequisite:** a written protocol spec at `docs/chrome-protocol.md`,
 covering both the status bar and tab overrides (M11).
@@ -411,6 +468,10 @@ covering both the status bar and tab overrides (M11).
   pane's chrome, M9c).
 - **Theming:** colors derive from the colorscheme's highlight groups by
   default, with overrides in config.
+- **Native pickers (optional):** the plugin can override
+  `vim.ui.select()` for the server menu that bare `:connect` shows, so
+  it opens the native server switcher from M11 instead of a text menu.
+  Off by default; the built-in menu must keep working without it.
 - After `:restart` or `:connect` (M4b) the plugin runs again in the new
   server and resends everything. The GUI clears stale segments when the
   connection changes.

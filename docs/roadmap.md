@@ -13,6 +13,27 @@ A native macOS client for Neovim, built as a stack of milestones.
 - **Infrastructure before features.** Record/replay and compare mode
   exist from milestone 1, not as habits added later.
 
+**Hard requirements**
+
+These are not nice-to-haves. Other Neovim GUIs skip them or do them
+badly, and they are a large part of why Neoplex exists. A build that
+misses one of them is not done, whatever the milestones say.
+
+1. **`:restart`, `:connect` and `:detach` work, every time.** Neovim
+   0.12 added these, and many GUIs either ignore the `restart` and
+   `connect` UI events (leaving a dangling server, or treating the closed
+   channel as a crash) or handle them with a visible flash, a lost window
+   size or lost state. In Neoplex the window stays open, keeps its size
+   and position, and reattaches without a crash dialog. `:detach` closes
+   the window quietly and leaves the server running. See M4b.
+2. **A custom tab bar in the window chrome**, horizontal or vertical,
+   that looks like browser tabs, in the spirit of Rex's toolbar
+   ([design/rex.md](design/rex.md)). It is drawn natively, not as a text
+   row in the grid. See M11.
+3. **A slick native status bar**, plus a plugin API so the status bar
+   (and the tab bar) can be customized from Lua, by your config and by
+   third-party plugins. See M12.
+
 Each milestone has a **Goal**, **Scope**, **Exit test** and, where it
 helps, **Watch out**. Background is in [review.md](review.md),
 [architecture.md](architecture.md), [testing.md](testing.md) and
@@ -20,10 +41,10 @@ helps, **Watch out**. Background is in [review.md](review.md),
 
 ---
 
-## Phase A: first usable build (M1–M4)
+## Phase A: first usable build (M1–M4b)
 
-These four milestones are one unit. M1–M3 can't be daily-driven by
-themselves. **Gate A:** after M4, edit real code in Neoplex for a full day.
+These milestones are one unit. M1–M3 can't be daily-driven by
+themselves. **Gate A:** after M4b, edit real code in Neoplex for a full day.
 
 ### M1. Talk to Neovim
 **Goal:** a reliable RPC channel and process lifecycle.
@@ -117,6 +138,59 @@ another app.
 
 **Exit test:** switching modes shows the right cursor. Dragging the window
 corner quickly for ten seconds never garbles the grid.
+
+### M4b. Restart, connect and detach
+**Goal:** Neovim's UI lifecycle commands work as well as they do in the
+built-in TUI (hard requirement 1).
+
+**Why in Phase A:** `:restart` is something you run daily (after
+changing your config or updating plugins), so Gate A needs it. It also
+changes the shape of `Session`: a session outlives any one connection
+to nvim, and that is cheaper to build in now than to retrofit.
+
+**Scope**
+- A second transport: attach over a **Unix socket** as well as the
+  `--embed` stdio pipes. After a restart the new server is not our child
+  process, so it can only be reached through its socket.
+- `Session` owns the window and the model; the nvim connection inside it
+  can be replaced. A closed channel only means "exit" or "crash" when no
+  `restart` or `connect` event came before it.
+- **`restart` event** (`["restart", listen_addr]`): wait for the old
+  channel to close, connect to `listen_addr`, send `nvim_set_client_info`
+  and `nvim_ui_attach` with the window's current size and the same
+  `ext_*` options. Keep drawing the last frame until the new server's
+  first `flush`, so there is no blank flash. Handle `:restart!` and
+  `:restart +cmd` the same way.
+- **`connect` event** (`["connect", server_addr]`): attach to the server
+  at `server_addr` with the current size. If it can't be reached, show an
+  error in the window and offer to go back to the previous server (if it
+  is still running) or close.
+- **`:detach`**: the server closes the channel without a lifecycle
+  event first. Close the window without an error, and leave the server
+  running. Tell `:detach` apart from a crash by the process still being
+  alive and its socket still answering.
+- Reset per-connection state on every reattach: highlight table, grids,
+  mode info, options, `ext_tabline` and status bar state, and the RPC
+  request ids. Settings and window geometry carry over.
+- `neoplex --server <addr>` attaches a new window to a running server
+  (the other half of `:detach`). When a window attached this way closes,
+  it detaches instead of quitting nvim.
+- Record/replay: a recording spans a reattach, and marks where the
+  connection changed.
+
+**Exit test:** `:restart` ten times in a row, with splits and a float
+open: the window never closes, flashes empty, changes size or shows an
+error, and the layout comes back each time (with `:restart!` it comes
+back empty). `:restart +qall!` with unsaved changes discards them and
+restarts. `:connect` to a second `nvim --listen` server, then back.
+`:detach`, then `neoplex --server <addr>` gets you the same session.
+`kill -9` on nvim still shows the crash error from M1.
+
+**Watch out:** the `restart` event and the channel closing can arrive
+close together, and the new server may not be listening yet when the
+event arrives: retry the socket briefly instead of failing on the first
+attempt. Never leave the old server running after a successful restart
+(the "dangling process" the Neovim docs warn about).
 
 > **Gate A:** Neoplex is your editor for a full day. Write down every
 > moment you went back to the terminal. That list decides what comes next.
@@ -269,23 +343,82 @@ Pin the Neovim version this code targets.
 Each of M10a–c has its own setting, so you can switch one off when it
 breaks.
 
-### M11. Tabs in the titlebar
-**Scope:** `ext_tabline`. What the tabs show (tabpages or buffers) is in
-[open-questions.md](open-questions.md). Disable native `NSWindow` tabbing.
+### M11. Tab bar in the window chrome
+**Goal:** a native tab bar that looks like browser tabs, horizontal or
+vertical, part of the window chrome (hard requirement 2). Rex's toolbar
+and tabs are the model ([design/rex.md](design/rex.md), "Toolbar and
+tabs").
+
+**Scope**
+- Attach with `ext_tabline`, so nvim stops drawing its own tabline row.
+  What the tabs show (tabpages or buffers) is in
+  [open-questions.md](open-questions.md).
+- **Position setting:** Top (in the titlebar, next to the traffic
+  lights), Bottom, Left or Right. Left and Right are a vertical sidebar
+  of tabs with a resizable width, like vertical browser tabs. Changing it
+  at runtime moves the bar and resizes the grid without a restart.
+- **Browser-tab look:** each tab is a native shape with a title, an
+  optional icon, a modified dot and a close button on hover. The active
+  tab joins the content area; inactive tabs recede. Colors come from the
+  colorscheme, like the rest of the chrome (M8). Horizontal tabs can
+  fill the available space or keep a fixed width and scroll when there
+  are too many.
+- **Interaction:** click to switch, middle-click or the close button to
+  close, drag to reorder (mapped to `:tabmove`), double-click the empty
+  area for `:tabnew`, and a context menu. Every action goes through
+  nvim, so the bar always shows nvim's state.
+- **Customizable from Lua:** by default a tab shows what `ext_tabline`
+  sends. Through `neoplex.nvim` (M12), a config or plugin can override a
+  tab's label, icon, color and badge (for example the diagnostics count
+  or "running" while a terminal job runs), using the same protocol as the
+  status bar.
+- Disable native `NSWindow` tabbing.
+- The bar survives `:restart` and `:connect` (M4b): it redraws from the
+  new server's first `tabline_update`.
 
 **Exit test:** open, close, reorder and switch with the mouse and with
-`gt`, `:tabnew`, `:tabclose`.
+`gt`, `:tabnew`, `:tabclose`, in each of the four positions. Twenty tabs
+in a horizontal bar and in a vertical sidebar stay usable. A tab label
+and icon set from Lua show up and stay correct across switching tabs and
+`:restart`.
 
-### M12. Native status bar
-**Prerequisite:** a written protocol spec at `docs/statusline-protocol.md`.
+### M12. Native status bar and plugin API
+**Goal:** a slick native status bar that you, and other plugins, can
+customize from Lua (hard requirement 3).
 
-**Scope:** a companion Lua plugin (`neoplex.nvim`) sends segments over
-`rpcnotify`. The GUI draws them natively. The plugin sets `laststatus=0`
-when the GUI is detected, through `g:neoplex` or the client info. Works
-with both `laststatus=3` and per-window statuslines under multigrid.
+**Prerequisite:** a written protocol spec at `docs/chrome-protocol.md`,
+covering both the status bar and tab overrides (M11).
+
+**Scope**
+- **The GUI side:** a native bar drawn in the window chrome, not a text
+  row in the grid. Segments on the left, center and right, each with
+  text, an icon (SF Symbols or a Nerd Font glyph), colors and an
+  optional click action. Segments animate when they appear, change and
+  disappear (following the animation-style setting from M8), and long
+  text truncates gracefully instead of pushing other segments off.
+- **The plugin side:** a companion Lua plugin (`neoplex.nvim`) sends
+  segments over `rpcnotify`. It sets `laststatus=0` when the GUI is
+  detected, through `g:neoplex` or the client info.
+- **Built-in providers:** mode, file name and status, git branch and
+  diff, diagnostics, LSP clients, search count, macro recording,
+  position and encoding. Each is on or off and placeable from config.
+- **Extension API:** `require("neoplex").statusbar.register(...)` lets
+  your config or a third-party plugin add a segment with its own update
+  events, priority, colors and click handler. Updates are batched and
+  throttled in Lua, so a noisy provider can't flood the RPC channel.
+- **Per window or global:** works with `laststatus=3` (one bar for the
+  window) and with per-window statuslines under multigrid (drawn in each
+  pane's chrome, M9c).
+- **Theming:** colors derive from the colorscheme's highlight groups by
+  default, with overrides in config.
+- After `:restart` or `:connect` (M4b) the plugin runs again in the new
+  server and resends everything. The GUI clears stale segments when the
+  connection changes.
 
 **Exit test:** your real config, with lualine off when `g:neoplex` is set.
-Nothing goes stale when switching windows, modes or git branches.
+Nothing goes stale when switching windows, modes or git branches, or
+after `:restart`. A small third-party-style plugin (a clock, or an LSP
+progress spinner) adds a segment without touching Neoplex's code.
 
 ---
 

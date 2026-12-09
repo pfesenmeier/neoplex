@@ -8,7 +8,8 @@ This sketch will change. Update it when a milestone changes it.
 ```
 NeoplexCore      (pure Swift, no AppKit; builds and tests on Linux)
   MsgPack        codec, including ext types
-  RPC            request/response/notification, in both directions
+  RPC            request/response/notification, in both directions, over
+                 stdio pipes or a Unix socket (M4b)
   Redraw         typed redraw events, decoded from msgpack
   Model          grids keyed by id, highlight table, cursor, modes, options
   Replay         read and write recorded sessions
@@ -58,3 +59,7 @@ input (keys, mouse, resize) ─▶ RPC write (serialized) ─▶ nvim stdin
 4. The GUI never blocks on nvim from the main thread. Use asynchronous
    requests with callbacks, or `async`.
 5. One `Session` per window. Nothing global holds nvim state.
+6. A `Session` outlives its connection. `:restart` and `:connect` swap
+   the nvim connection (stdio to a child, or a Unix socket) inside the
+   same `Session` and window. A closed channel is only an exit or a crash
+   when no `restart` or `connect` event came first (roadmap M4b).

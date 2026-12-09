@@ -83,7 +83,7 @@ final class Session: NSObject, NSWindowDelegate {
     /// quit now; otherwise the app quits when nvim exits.
     func requestQuit() -> Bool {
         guard running, !terminating else { return true }
-        send(#"<C-\><C-N>:confirm qa<CR>"#)
+        send(NvimClient.confirmQuitKeys)
         return false
     }
 

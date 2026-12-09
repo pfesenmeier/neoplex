@@ -66,6 +66,18 @@ struct NvimIntegrationTests {
         #expect(!FileManager.default.fileExists(atPath: client.options.socketPath))
     }
 
+    /// ⌘Q's keys quit from insert mode even when ":" is mapped to something else.
+    @Test func confirmQuitIgnoresMappings() async throws {
+        let (client, stream) = try makeClient()
+        try await client.start()
+        _ = try await client.rpc.request("nvim_exec_lua", [
+            "vim.keymap.set({'n', 'i', 'v'}, ':', '<Nop>'); vim.cmd('startinsert')", [],
+        ])
+        client.input(NvimClient.confirmQuitKeys)
+        let exit = try #require(await firstExit(stream))
+        #expect(exit.isClean)
+    }
+
     @Test func requestsFromNvimAlwaysGetAnswered() async throws {
         let (client, stream) = try makeClient()
         try await client.start()

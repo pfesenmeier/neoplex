@@ -27,10 +27,11 @@
 
 ## 2. Compare against the terminal (from M1)
 
-Start the embedded nvim with `--listen <socket>`. Then, in any terminal:
+The embedded nvim listens on its default address (`v:servername`, under
+nvim's run directory). `--compare` prints it. Then, in any terminal:
 
 ```sh
-nvim --server <socket> --remote-ui
+nvim --server <address> --remote-ui
 ```
 
 That attaches Neovim's own TUI to **the same session**, so both UIs show
@@ -51,6 +52,19 @@ the script points the compiler at it.
 `NvimIntegrationTests` run a real `nvim --embed` when one is on PATH: attach,
 `:qa!`, `kill -9`, startup failure, the version check, unanswered requests,
 and recording.
+
+`NvimSessionTests` cover M4b against a real server: `:restart` five times
+with a split and a float (layout back, old server gone, a fresh full
+redraw), `:restart!`, `:restart +qall!`, `:detach!` surviving a restart,
+`:connect` to another server and back (with a second UI attached),
+`:detach` then `--server`, `kill -9` on socket and restarted servers, a
+failed attach offering the way back, the socket-dir scan, and a recording
+that spans a restart. They need nvim 0.13 and skip on anything older, so
+point `NEOPLEX_NVIM` at a nightly:
+
+```sh
+NEOPLEX_NVIM=~/.local/bin/nvim-nightly scripts/test.sh
+```
 
 - msgpack: round-trips, plus fuzzing (truncated input, huge lengths,
   unknown ext types).

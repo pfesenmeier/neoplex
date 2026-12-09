@@ -112,7 +112,7 @@ public struct Model: Sendable, Equatable {
             flushCount += 1
 
         case .setIcon, .mouseOn, .mouseOff, .bell, .visualBell, .suspend, .updateMenu, .chdir,
-             .unknown, .malformed:
+             .restart, .connect, .unknown, .malformed:
             break
         }
     }

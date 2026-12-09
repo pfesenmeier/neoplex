@@ -26,7 +26,13 @@ struct ReplayFixtureTests {
     /// The model after every flush in a recording.
     static func replay(_ url: URL) throws -> Model {
         var model = Model()
+        var connection = 0
         for batch in try Replayer.redrawBatches(from: Recording.read(contentsOf: url)) {
+            // A reattach starts from an empty model, as the app does.
+            if batch.connection != connection {
+                connection = batch.connection
+                model = Model()
+            }
             model.apply(batch.events)
         }
         return model
@@ -137,7 +143,7 @@ struct ReplayFixtureTests {
             let (stream, continuation) = AsyncStream<NvimClient.Event>.makeStream()
             let client = try NvimClient(options: options) { event in
                 continuation.yield(event)
-                if case .exited = event { continuation.finish() }
+                if case .closed = event { continuation.finish() }
             }
             try await client.start()
             for step in scenario.steps {

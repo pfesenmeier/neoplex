@@ -38,14 +38,16 @@ public final class NvimProcess: @unchecked Sendable {
     private let stderrPipe = Pipe()
     private let writeQueue = DispatchQueue(label: "neoplex.nvim.write")
     private let recorder: RecordingWriter?
-    private let onExit: @Sendable (NvimExit) -> Void
+    private let onClose: @Sendable () -> Void
     private let onStderr: @Sendable (String) -> Void
     private let exitState = ExitState()
     private let writeState = WriteState()
 
     /// - Parameters:
-    ///   - onExit: called once, on the write queue, after the process ends,
-    ///     the rpc connection is closed and every queued write has run.
+    ///   - onClose: called once, on the write queue, after nvim's stdout
+    ///     ended, the rpc connection is closed and every queued write has run.
+    ///     The process may still be running (`:detach`); `waitForExit` says
+    ///     how it ended.
     ///   - onStderr: called with each line nvim writes to stderr.
     public init(
         executable: URL,
@@ -54,10 +56,10 @@ public final class NvimProcess: @unchecked Sendable {
         workingDirectory: URL?,
         recorder: RecordingWriter? = nil,
         onStderr: @escaping @Sendable (String) -> Void,
-        onExit: @escaping @Sendable (NvimExit) -> Void
+        onClose: @escaping @Sendable () -> Void
     ) {
         self.recorder = recorder
-        self.onExit = onExit
+        self.onClose = onClose
         self.onStderr = onStderr
 
         process.executableURL = executable
@@ -88,15 +90,10 @@ public final class NvimProcess: @unchecked Sendable {
         // A write to a pipe whose reader died must fail with EPIPE, not kill the app.
         NvimProcess.disableSIGPIPE(fd: stdinPipe.fileHandleForWriting.fileDescriptor)
 
-        let exitGroup = DispatchGroup()
-        exitGroup.enter()  // stdout reaches EOF
-        exitGroup.enter()  // process terminates
-
         let exitState = exitState
         process.terminationHandler = { p in
             exitState.set(NvimExit(reason: p.terminationReason == .uncaughtSignal ? .signaled : .exited,
                                    code: p.terminationStatus))
-            exitGroup.leave()
         }
         // Process closes the parent's copies of the child's pipe ends after
         // launch, so stdout reaches EOF once nvim is gone.
@@ -106,7 +103,10 @@ public final class NvimProcess: @unchecked Sendable {
         let rpc = rpc
         let recorder = recorder
         let process = process
-        let reader = Thread {
+        let onClose = onClose
+        let writeState = writeState
+        let queue = writeQueue
+        let reader = Thread { [stdinPipe] in
             var buffer = [UInt8](repeating: 0, count: 64 * 1024)
             while true {
                 let n = buffer.withUnsafeMutableBytes { read(stdoutFD, $0.baseAddress, $0.count) }
@@ -125,7 +125,13 @@ public final class NvimProcess: @unchecked Sendable {
                 }
             }
             rpc.close()
-            exitGroup.leave()
+            // Close stdin on the write queue, after every queued write. Closing
+            // it elsewhere could let a pending write hit a reused descriptor.
+            queue.async {
+                writeState.stdinClosed = true
+                try? stdinPipe.fileHandleForWriting.close()
+                onClose()
+            }
         }
         reader.name = "neoplex.nvim.read"
         // Decoding recurses per nesting level; give it room beyond the 512 KB default.
@@ -149,22 +155,19 @@ public final class NvimProcess: @unchecked Sendable {
         }
         stderrThread.name = "neoplex.nvim.stderr"
         stderrThread.start()
-
-        let onExit = onExit
-        let writeState = writeState
-        // Close stdin on the write queue, after every queued write. Closing it
-        // elsewhere could let a pending write hit a reused descriptor number.
-        exitGroup.notify(queue: writeQueue) { [stdinPipe] in
-            writeState.stdinClosed = true
-            try? stdinPipe.fileHandleForWriting.close()
-            onExit(exitState.exit ?? NvimExit(reason: .exited, code: -1))
-        }
     }
 
     /// Waits until the process has ended and returns how it ended.
     public func waitForExit() async -> NvimExit {
         await exitState.wait()
     }
+
+    /// Waits up to `timeout` for the process to end. Nil if it is still running.
+    public func waitForExit(timeout: Duration) async -> NvimExit? {
+        await exitState.wait(timeout: timeout)
+    }
+
+    public var isRunning: Bool { process.isRunning }
 
     /// Asks nvim to stop with SIGTERM.
     public func terminate() {
@@ -203,27 +206,40 @@ public final class NvimProcess: @unchecked Sendable {
     private final class ExitState: @unchecked Sendable {
         private let lock = NSLock()
         private var value: NvimExit?
-        private var waiters: [CheckedContinuation<NvimExit, Never>] = []
+        private var waiters: [UUID: CheckedContinuation<NvimExit?, Never>] = [:]
 
         var exit: NvimExit? { lock.withLock { value } }
 
         func set(_ exit: NvimExit) {
             let waiting = lock.withLock {
                 value = exit
-                defer { waiters = [] }
-                return waiters
+                defer { waiters = [:] }
+                return Array(waiters.values)
             }
             for waiter in waiting { waiter.resume(returning: exit) }
         }
 
         func wait() async -> NvimExit {
+            // Without a timeout the result is never nil.
+            await wait(timeout: nil)!
+        }
+
+        func wait(timeout: Duration?) async -> NvimExit? {
             await withCheckedContinuation { continuation in
+                let id = UUID()
                 let ready: NvimExit? = lock.withLock {
                     if let value { return value }
-                    waiters.append(continuation)
+                    waiters[id] = continuation
                     return nil
                 }
-                if let ready { continuation.resume(returning: ready) }
+                if let ready { return continuation.resume(returning: ready) }
+                guard let timeout else { return }
+                let (seconds, attoseconds) = timeout.components
+                let nanoseconds = Int(seconds) * 1_000_000_000 + Int(attoseconds / 1_000_000_000)
+                DispatchQueue.global().asyncAfter(deadline: .now() + .nanoseconds(nanoseconds)) { [self] in
+                    let waiter = lock.withLock { waiters.removeValue(forKey: id) }
+                    waiter?.resume(returning: nil)
+                }
             }
         }
     }

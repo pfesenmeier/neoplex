@@ -2,10 +2,16 @@ import AppKit
 import NeoplexCore
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSMenuDelegate {
     private let arguments: AppArguments
     // One window for now; the Session-per-window shape is what matters (M13c adds more).
     private var session: Session?
+    /// The Server menu in the menu bar; refilled each time it opens.
+    private let serverMenu = NSMenu(title: "Server")
+    /// The last list found, shown at once while a fresh one is fetched.
+    private var knownServers: [KnownServer] = []
+    /// Items of the Server menu above the server list.
+    private static let fixedServerItems = 2
 
     init(arguments: AppArguments) {
         self.arguments = arguments
@@ -52,7 +58,83 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         Preferences.optionAsMeta = value
     }
 
+    // MARK: Server switcher
+
+    /// ⇧⌘O: the server list as a popup over the window.
+    @objc private func showServerSwitcher(_ sender: Any?) {
+        guard let session else { return }
+        Task {
+            let servers = await session.knownServers()
+            knownServers = servers
+            let menu = NSMenu()
+            addServerItems(servers, to: menu)
+            let (view, point) = session.popupAnchor
+            menu.popUp(positioning: nil, at: point, in: view)
+        }
+    }
+
+    @objc private func connectToServer(_ sender: NSMenuItem) {
+        guard let address = sender.representedObject as? String else { return }
+        session?.connect(to: address)
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        guard menu === serverMenu, let session else { return }
+        fillServerMenu(searching: true)
+        // Fill in the fresh list when it arrives, even while the menu is open.
+        Task {
+            knownServers = await session.knownServers()
+            fillServerMenu()
+        }
+    }
+
+    private func fillServerMenu(searching: Bool = false) {
+        while serverMenu.items.count > Self.fixedServerItems { serverMenu.removeItem(at: Self.fixedServerItems) }
+        if searching, knownServers.isEmpty {
+            serverMenu.addItem(withTitle: "Looking for Servers…", action: nil, keyEquivalent: "").isEnabled = false
+            return
+        }
+        addServerItems(knownServers, to: serverMenu)
+    }
+
+    /// One item per server, the current one checked, then the SSH hosts.
+    private func addServerItems(_ servers: [KnownServer], to menu: NSMenu) {
+        if servers.isEmpty {
+            menu.addItem(withTitle: "No Servers Found", action: nil, keyEquivalent: "").isEnabled = false
+            return
+        }
+        var addedSeparator = false
+        for server in servers {
+            if server.isSSH, !addedSeparator {
+                menu.addItem(.separator())
+                addedSeparator = true
+            }
+            let item = menu.addItem(withTitle: Self.title(server), action: #selector(connectToServer(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = server.address
+            item.toolTip = server.address
+            item.state = server.isCurrent ? .on : .off
+        }
+    }
+
+    /// "nvim.1234.0 — 3 min ago (pid 1234)".
+    private static func title(_ server: KnownServer) -> String {
+        guard !server.isSSH else { return server.address }
+        var parts = [server.name]
+        if server.active > 0 {
+            let date = Date(timeIntervalSince1970: Double(server.active) / 1_000_000_000)
+            parts.append("— active " + RelativeDateTimeFormatter().localizedString(for: date, relativeTo: Date()))
+        } else {
+            parts.append("— no input yet")
+        }
+        if let pid = server.pid { parts.append("(pid \(pid))") }
+        return parts.joined(separator: " ")
+    }
+
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(connectToServer(_:)) {
+            return menuItem.state != .on
+        }
         if menuItem.action == #selector(setOptionAsMeta(_:)) {
             menuItem.state = menuItem.representedObject as? String == Preferences.optionAsMeta.rawValue ? .on : .off
         }
@@ -82,6 +164,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let appItem = NSMenuItem()
         appItem.submenu = appMenu
 
+        let switcher = serverMenu.addItem(withTitle: "Switch Server…", action: #selector(showServerSwitcher(_:)), keyEquivalent: "O")
+        switcher.keyEquivalentModifierMask = [.command, .shift]
+        switcher.target = self
+        serverMenu.addItem(.separator())
+        serverMenu.delegate = self
+        let serverItem = NSMenuItem()
+        serverItem.submenu = serverMenu
+
         let windowMenu = NSMenu(title: "Window")
         windowMenu.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         windowMenu.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
@@ -90,6 +180,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
         let menu = NSMenu()
         menu.addItem(appItem)
+        menu.addItem(serverItem)
         menu.addItem(windowItem)
         NSApp.windowsMenu = windowMenu
         return menu

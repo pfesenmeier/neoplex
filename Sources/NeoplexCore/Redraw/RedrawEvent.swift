@@ -105,6 +105,15 @@ public enum RedrawEvent: Sendable, Equatable {
     case chdir(String)
     case flush
 
+    // UI lifecycle (0.12+). These ask the UI to attach somewhere else and
+    // are not followed by a flush.
+    /// `:restart`: the old server is about to exit. `chanConfig` is the
+    /// channel's properties to restore with `nvim_chan_set` (0.13; an empty
+    /// map before that).
+    case restart(address: String, chanConfig: MsgPackValue)
+    /// `:connect`: nvim detached this UI and wants it attached to `address`.
+    case connect(address: String)
+
     // Highlights
     /// A nil color is one nvim sent as -1: no color set, use the built-in default.
     case defaultColorsSet(foreground: RGBColor?, background: RGBColor?, special: RGBColor?)
@@ -139,6 +148,8 @@ public enum RedrawEvent: Sendable, Equatable {
         case .updateMenu: return "update_menu"
         case .chdir: return "chdir"
         case .flush: return "flush"
+        case .restart: return "restart"
+        case .connect: return "connect"
         case .defaultColorsSet: return "default_colors_set"
         case .hlAttrDefine: return "hl_attr_define"
         case .hlGroupSet: return "hl_group_set"
@@ -204,6 +215,12 @@ extension RedrawEvent {
         case "suspend": return .suspend
         case "update_menu": return .updateMenu
         case "flush": return .flush
+        case "restart":
+            guard let address = str(0) else { return bad }
+            return .restart(address: address, chanConfig: a[safe: 1] ?? .map([]))
+        case "connect":
+            guard let address = str(0) else { return bad }
+            return .connect(address: address)
 
         case "default_colors_set":
             guard let fg = a[safe: 0]?.int64Value, let bg = a[safe: 1]?.int64Value, let sp = a[safe: 2]?.int64Value

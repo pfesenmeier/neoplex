@@ -259,6 +259,42 @@ to nvim, and that is cheaper to build in now than to retrofit.
 - Record/replay: a recording spans a reattach, and marks where the
   connection changed.
 
+**Status (2026-12-08, nvim 0.13.0-dev-2260):** built. `NvimSession`
+(`NeoplexCore/Nvim/NvimSession.swift`) owns one window's connection and
+swaps its `NvimClient` on `restart` (after the old channel closes,
+retrying the new socket for up to 10s, restoring `chan_config` with
+`nvim_chan_set`) and `connect` (at once, setting `addr`). Lifecycle events
+skip the redraw batcher, since no flush follows them. The first batch of
+each new connection is marked fresh, and the app starts that one from an
+empty model, so the old frame stays up until the new server's first
+flush. `NvimSocket` is the second transport (Unix path or `host:port`).
+The embedded nvim now uses its default `--listen` address, so `:connect`
+and other nvims can find it. How a channel closed is worked out in
+`NvimClient`: a child's exit status; for a socket server, a `VimLeave`
+notification Neoplex installs (clean exit), else a still-live local pid
+(detached), else lost (the crash error). `:connect` and `:detach` are sent
+as typed `<Cmd>` input after `nvim_ui_set_focus(true)`, because nvim
+applies them to its "current UI"; through `nvim_command` the menu's
+connect failed with E5768 once another client had used the server. Window
+focus is reported to nvim (`FocusGained`/`FocusLost`). A window quits
+servers it started (directly or by restart) and detaches from others;
+`--server <addr>` attaches without spawning. Server › Switch Server…
+(⇧⌘O) pops up the list from `ServerDiscovery`: the current server's
+`serverlist({info = true})` and SSH hosts, or a socket-dir scan when none
+is attached. A failed attach shows a sheet offering Go Back (when the
+previous server still runs) or Close Window. Recordings (format v2) mark
+each connection; replay resets the model at each mark.
+`NvimSessionTests` cover the exit test below except SSH. Checked in the
+app on nightly: three `:restart`s with a split (window kept its size,
+splits back, only the newest server left), the Server menu listing two
+servers and `ssh://orb`, connecting from the menu (nvim stopped the old,
+non-detachable server), closing the window detaching and leaving the
+server up, `--server` reattaching, and `kill -9` showing the crash error.
+Not yet checked: `:connect ssh://<host>` and `:restart` there (no SSH
+host to test against), ten restarts in a row by eye for a flash, and a
+float coming back (nvim's session file doesn't save floats, so it
+doesn't come back in the TUI either).
+
 **Exit test:** `:restart` ten times in a row, with splits and a float
 open: the window never closes, flashes empty, changes size or shows an
 error, and the layout comes back each time (with `:restart!` it comes

@@ -20,8 +20,11 @@ app; see [Testing](docs/testing.md#4-driving-the-gui).
 
 The window draws the grid (M2) and takes keyboard input, IME and the
 clipboard (M3), and resizes, draws nvim's cursor shapes and opens files
-from Finder (M4). Option as Meta is
-off by default; turn it on under Neoplex › Option Key as Meta.
+from Finder (M4). `:restart`, `:connect` and `:detach` keep the window
+open (M4b); Server › Switch Server… (⇧⌘O) lists the servers `:connect`
+knows, and `--server <addr>` attaches a window to a running server.
+Option as Meta is off by default; turn it on under Neoplex › Option Key
+as Meta.
 `--compare` prints a `nvim --server … --remote-ui` command that attaches
 Neovim's own TUI to the same session, so you can drive it from a terminal.
 Against an older nvim, add `--allow-old-nvim`.

@@ -11,7 +11,12 @@ swift build
 .build/debug/Neoplex [--compare] [--record session.nvrec] [--log-events] [files...]
 .build/debug/neoplex-replay session.nvrec   # print the redraw batches of a recording
 scripts/test.sh                             # run the tests
+scripts/bundle.sh                           # wrap the build in .build/Neoplex.app
+open .build/Neoplex.app --args --allow-old-nvim
 ```
+
+The bundle (`dev.neoplex.Neoplex`) exists so UI automation can target the
+app; see [Testing](docs/testing.md#4-driving-the-gui).
 
 Nothing is drawn yet (M2). `--compare` prints a `nvim --server … --remote-ui`
 command that attaches Neovim's own TUI to the same session, so you can drive

@@ -135,8 +135,8 @@ undercurl. Recorded sessions replay to the expected grid snapshots.
 **Exit test:** edit real code for a day. Check `<C-w>`, `<D-s>`, `<M-j>`,
 `<lt>`, dead-key `é`, Japanese IME, and yank and paste between Neoplex and
 another app. Map `<C-i>`, `<C-m>`, `<C-[>` and `<C-S-p>` to distinct
-actions and confirm each fires alone, and that `<Esc>` leaves insert mode
-even with `ttimeoutlen=1000`, with no wait.
+actions and confirm each fires alone. `<Esc>` leaves insert mode at once,
+even with `ttimeoutlen=1000`.
 
 ### M4. Cursor and resizing
 **Goal:** the window behaves like a normal Mac window.

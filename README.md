@@ -9,7 +9,7 @@ Needs macOS 14+, Swift 6 and Neovim 0.13+.
 ```sh
 swift build
 .build/debug/Neoplex [--compare] [--record session.nvrec] [--log-events] [files...]
-.build/debug/neoplex-replay session.nvrec   # print the redraw batches of a recording
+.build/debug/neoplex-replay session.nvrec   # print the grid snapshot a recording ends with
 scripts/test.sh                             # run the tests
 scripts/bundle.sh                           # wrap the build in .build/Neoplex.app
 open .build/Neoplex.app --args --allow-old-nvim
@@ -18,9 +18,10 @@ open .build/Neoplex.app --args --allow-old-nvim
 The bundle (`dev.neoplex.Neoplex`) exists so UI automation can target the
 app; see [Testing](docs/testing.md#4-driving-the-gui).
 
-Nothing is drawn yet (M2). `--compare` prints a `nvim --server … --remote-ui`
-command that attaches Neovim's own TUI to the same session, so you can drive
-it from a terminal. Against an older nvim, add `--allow-old-nvim`.
+The window draws the grid (M2) but takes no keyboard input yet (M3).
+`--compare` prints a `nvim --server … --remote-ui` command that attaches
+Neovim's own TUI to the same session, so you can drive it from a terminal.
+Against an older nvim, add `--allow-old-nvim`.
 
 ## Planning
 

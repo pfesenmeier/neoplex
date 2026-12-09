@@ -1,0 +1,56 @@
+cursor grid=1 row=20 col=45 mode=normal
+colors fg=#e0e2ea bg=#14161b sp=#ff0000
+grid 1 80x24
+| 31 line 031 combining é and tab    end │103 line 103 emoji 🙂 x                |
+| 32 line 032 long text long text long te│104 line 104 plain                     |
+|    xt long text long text long text lon│105 line 105        wide 漢字かな and m|
+|    g text long text long text long text│    ore                                |
+|     long text long text                │106 line 106 combining é and tab    end|
+| 33 line 033 emoji 🙂 x                 │107 line 107 long text long text long t|
+| 34 line 034 plain                      │    ext long text long text long text l|
+| 35 line 035        wide 漢字かな and mo│    ong text long text long text long t|
+|    re                                  │    ext long text long text            |
+| 36 line 036 combining é and tab    end │108 line 108 emoji 🙂 x                |
+| 37 line 037 long text long text long te│109 line 109 plain                     |
+|    xt long text long text long text lon│110 line 110        wide 漢字かな and m|
+|    g text long text long text long text│    ore                                |
+|     long text long text                │111 line 111 combining é and tab    end|
+| 38 line 038 emoji 🙂 x                 │112 line 112 long text long text long t|
+| 39 line 039 plain                      │    ext long text long text long text l|
+| 40 line 040        wide 漢字かな and mo│    ong text long text long text long t|
+|    re                                  │    ext long text long text            |
+| 41 line 041 combining é and tab    end │113 line 113 emoji 🙂 x                |
+| 42 line 042 long text long text long te│114 line 114 plain                     |
+|    xt long text long text long text lon│115 line 115        wide 漢字かな and m| <
+|    g text long text long text long t@@@│    ore                                |
+|sample.txt            31,1           27% sample.txt           115,1          95%|
+|                                                                                |
+hl 0: 18×4 0×36 12×1 18×4 0×35
+hl 1: 18×4 0×36 12×1 18×4 0×35
+hl 2: 18×4 0×36 12×1 18×4 0×35
+hl 3: 18×4 0×36 12×1 18×4 0×35
+hl 4: 18×4 0×36 12×1 18×4 0×35
+hl 5: 18×4 0×36 12×1 18×4 0×35
+hl 6: 18×4 0×36 12×1 18×4 0×35
+hl 7: 18×4 0×36 12×1 18×4 0×35
+hl 8: 18×4 0×36 12×1 18×4 0×35
+hl 9: 18×4 0×36 12×1 18×4 0×35
+hl 10: 18×4 0×36 12×1 18×4 0×35
+hl 11: 18×4 0×36 12×1 18×4 0×35
+hl 12: 18×4 0×36 12×1 18×4 0×35
+hl 13: 18×4 0×36 12×1 18×4 0×35
+hl 14: 18×4 0×36 12×1 18×4 0×35
+hl 15: 18×4 0×36 12×1 18×4 0×35
+hl 16: 18×4 0×36 12×1 18×4 0×35
+hl 17: 18×4 0×36 12×1 18×4 0×35
+hl 18: 18×4 0×36 12×1 18×4 0×35
+hl 19: 18×4 0×36 12×1 18×4 0×35
+hl 20: 18×4 0×36 12×1 18×4 0×35
+hl 21: 18×4 0×33 18×3 12×1 18×4 0×35
+hl 22: 42×41 41×39
+hl 23: 1×80
+attr 1: (default)
+attr 12: fg=#e0e2ea bg=#14161b
+attr 18: fg=#4f5258
+attr 41: fg=#e0e2ea bg=#4f5258
+attr 42: fg=#c4c6cd bg=#2c2e33

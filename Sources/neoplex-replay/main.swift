@@ -1,25 +1,36 @@
 import Foundation
 import NeoplexCore
 
-// Prints what a recorded session contains.
-//
-// For now (M1) that is the typed redraw events of each flush. From M2 on
-// this prints text snapshots of every grid instead.
+// Prints what a recorded session contains: by default, a text snapshot of
+// every grid after the last flush (the format replay tests compare).
 
 let usage = """
-    usage: neoplex-replay [--all] <recording>
+    usage: neoplex-replay [--every | --events | --all] <recording>
 
-      --all   print every rpc message in both directions, not only redraw batches
+      (default) the grid snapshot after the last flush
+      --every   the grid snapshot after every flush
+      --events  the typed redraw events of every flush
+      --all     every rpc message in both directions
     """
 
-var args = Array(CommandLine.arguments.dropFirst())
-let showAll = args.contains("--all")
-args.removeAll { $0 == "--all" }
-
-guard args.count == 1 else {
+func fail(_ message: String? = nil) -> Never {
+    if let message { FileHandle.standardError.write(Data("neoplex-replay: \(message)\n".utf8)) }
     FileHandle.standardError.write(Data((usage + "\n").utf8))
     exit(2)
 }
+
+let modes: Set = ["--all", "--events", "--every"]
+let argv = Array(CommandLine.arguments.dropFirst())
+let chosen = argv.filter { modes.contains($0) }
+let args = argv.filter { !modes.contains($0) }
+
+if let unknown = args.first(where: { $0.hasPrefix("--") }) { fail("unknown option \(unknown)") }
+if Set(chosen).count > 1 { fail("choose one of \(chosen.joined(separator: ", "))") }
+guard args.count == 1 else { fail() }
+
+let showAll = chosen.contains("--all")
+let showEvents = chosen.contains("--events")
+let showEvery = chosen.contains("--every")
 
 func ms(_ ns: UInt64) -> String { String(format: "%.3fms", Double(ns) / 1_000_000) }
 
@@ -41,11 +52,22 @@ do {
                 print("\(ms(m.timestamp)) \(arrow) response #\(id) \(body.count > 300 ? String(body.prefix(300)) + "…" : body)")
             }
         }
-    } else {
+    } else if showEvents {
         for (index, batch) in try Replayer.redrawBatches(from: entries).enumerated() {
             print("--- flush \(index + 1) at \(ms(batch.timestamp)), \(batch.events.count) events")
             for event in batch.events { print(event.summary) }
         }
+    } else {
+        var model = Model()
+        let batches = try Replayer.redrawBatches(from: entries)
+        for (index, batch) in batches.enumerated() {
+            model.apply(batch.events)
+            if showEvery {
+                print("--- flush \(index + 1) at \(ms(batch.timestamp))")
+                print(model.textSnapshot(), terminator: "")
+            }
+        }
+        if !showEvery { print(model.textSnapshot(), terminator: "") }
     }
 } catch {
     FileHandle.standardError.write(Data("neoplex-replay: \(error)\n".utf8))

@@ -20,13 +20,14 @@ NeoplexCore      (pure Swift, no AppKit; builds and tests on Linux)
                  from the current server, SSH hosts, socket-dir scan (M4b)
 
 NeoplexRender    (macOS)
-  Shaper         cell runs → positioned glyph runs (CoreText)
-  CoreTextBackend
+  Renderer       protocol: draw a frozen Model snapshot
+  CoreTextRenderer  first backend (M2); shaping is inline until M5
+  Shaper         cell runs → positioned glyph runs (CoreText, M5)
   MetalBackend   (M7)
 
 Neoplex.app      (AppKit)
-  Session        one NvimClient (+ Model from M2) per window
-  GridView       input, IME, mouse; hosts a renderer backend
+  Session        one NvimClient and one Model per window
+  GridView       hosts a renderer backend (input, IME and mouse from M3)
   App            menus, settings, documents
 ```
 

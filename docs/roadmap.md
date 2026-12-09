@@ -307,6 +307,12 @@ Also from plex.nvim's leaked test servers (2026-12-08, nvim 0.12.7 and
 - `guifont` (in `Name:h14` form, with `_` for spaces and comma-separated
   fallbacks) and `linespace` from `option_set`. A change recomputes the cell
   size and resizes the grid.
+- Text size shortcuts: ⌘+ and ⌘− make the text one point bigger or
+  smaller, and ⌘0 returns to the size the session started with. They set
+  `guifont` in nvim rather than changing the font in the GUI, so nvim stays
+  the source of truth and the normal `option_set` path does the resize.
+  These join the fixed set of shortcuts the app keeps (M3's Cmd-key policy),
+  so `<D-=>`, `<D-->` and `<D-0>` no longer reach nvim.
 - Bold, italic and bold-italic: use real faces where they exist,
   synthesized ones where they don't.
 - Fallback through CoreText's cascade list. Wide characters and emoji
@@ -319,7 +325,7 @@ Also from plex.nvim's leaked test servers (2026-12-08, nvim 0.12.7 and
 
 **Exit test:** your own font with ligatures, a CJK file, an emoji-heavy
 Markdown file, and `:set guifont=…` changed at runtime. All of them line up
-with `--compare`.
+with `--compare`. ⌘+, ⌘− and ⌘0 change the text size and the grid follows.
 
 ### M6. Mouse and scrolling
 **Goal:** the mouse works the way Neovim expects.

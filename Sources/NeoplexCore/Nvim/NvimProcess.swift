@@ -40,10 +40,11 @@ public final class NvimProcess: @unchecked Sendable {
     private let recorder: RecordingWriter?
     private let onExit: @Sendable (NvimExit) -> Void
     private let onStderr: @Sendable (String) -> Void
+    private let exitState = ExitState()
 
     /// - Parameters:
-    ///   - onExit: called once, on an arbitrary thread, after the process ends
-    ///     and the rpc connection is closed.
+    ///   - onExit: called once, on the write queue, after the process ends,
+    ///     the rpc connection is closed and every queued write has run.
     ///   - onStderr: called with each line nvim writes to stderr.
     public init(
         executable: URL,
@@ -80,16 +81,16 @@ public final class NvimProcess: @unchecked Sendable {
 
     public func start() throws {
         // A write to a pipe whose reader died must fail with EPIPE, not kill the app.
-        signal(SIGPIPE, SIG_IGN)
+        NvimProcess.disableSIGPIPE(fd: stdinPipe.fileHandleForWriting.fileDescriptor)
 
         let exitGroup = DispatchGroup()
         exitGroup.enter()  // stdout reaches EOF
         exitGroup.enter()  // process terminates
 
-        let status = StatusBox()
+        let exitState = exitState
         process.terminationHandler = { p in
-            status.exit = NvimExit(reason: p.terminationReason == .uncaughtSignal ? .signaled : .exited,
-                                   code: p.terminationStatus)
+            exitState.set(NvimExit(reason: p.terminationReason == .uncaughtSignal ? .signaled : .exited,
+                                   code: p.terminationStatus))
             exitGroup.leave()
         }
         // Process closes the parent's copies of the child's pipe ends after
@@ -99,6 +100,7 @@ public final class NvimProcess: @unchecked Sendable {
         let stdoutFD = stdoutPipe.fileHandleForReading.fileDescriptor
         let rpc = rpc
         let recorder = recorder
+        let process = process
         let reader = Thread {
             var buffer = [UInt8](repeating: 0, count: 64 * 1024)
             while true {
@@ -111,6 +113,9 @@ public final class NvimProcess: @unchecked Sendable {
                     try rpc.receive(chunk)
                 } catch {
                     FileHandle.standardError.write(Data("neoplex: \(error); dropping connection\n".utf8))
+                    // Nobody reads stdout after this, so nvim would block on a full
+                    // pipe and never exit. Kill it so the exit path runs.
+                    if process.isRunning { kill(process.processIdentifier, SIGKILL) }
                     break
                 }
             }
@@ -141,10 +146,17 @@ public final class NvimProcess: @unchecked Sendable {
         stderrThread.start()
 
         let onExit = onExit
-        exitGroup.notify(queue: .global()) { [stdinPipe] in
+        // Close stdin on the write queue, after every queued write. Closing it
+        // elsewhere could let a pending write hit a reused descriptor number.
+        exitGroup.notify(queue: writeQueue) { [stdinPipe] in
             try? stdinPipe.fileHandleForWriting.close()
-            onExit(status.exit ?? NvimExit(reason: .exited, code: -1))
+            onExit(exitState.exit ?? NvimExit(reason: .exited, code: -1))
         }
+    }
+
+    /// Waits until the process has ended and returns how it ended.
+    public func waitForExit() async -> NvimExit {
+        await exitState.wait()
     }
 
     /// Asks nvim to stop with SIGTERM.
@@ -166,7 +178,41 @@ public final class NvimProcess: @unchecked Sendable {
         }
     }
 
-    private final class StatusBox: @unchecked Sendable {
-        var exit: NvimExit?
+    private static func disableSIGPIPE(fd: Int32) {
+        #if canImport(Darwin)
+        // Per descriptor, so the rest of the app keeps its own SIGPIPE handling.
+        _ = fcntl(fd, F_SETNOSIGPIPE, 1)
+        #else
+        signal(SIGPIPE, SIG_IGN)
+        #endif
+    }
+
+    /// The exit status, set once from the termination handler and read from any thread.
+    private final class ExitState: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value: NvimExit?
+        private var waiters: [CheckedContinuation<NvimExit, Never>] = []
+
+        var exit: NvimExit? { lock.withLock { value } }
+
+        func set(_ exit: NvimExit) {
+            let waiting = lock.withLock {
+                value = exit
+                defer { waiters = [] }
+                return waiters
+            }
+            for waiter in waiting { waiter.resume(returning: exit) }
+        }
+
+        func wait() async -> NvimExit {
+            await withCheckedContinuation { continuation in
+                let ready: NvimExit? = lock.withLock {
+                    if let value { return value }
+                    waiters.append(continuation)
+                    return nil
+                }
+                if let ready { continuation.resume(returning: ready) }
+            }
+        }
     }
 }

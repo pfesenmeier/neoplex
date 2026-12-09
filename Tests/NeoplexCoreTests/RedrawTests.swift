@@ -113,6 +113,13 @@ struct RecordingTests {
         #expect(throws: Recording.ReadError.self) { try Recording.decode([1, 2, 3]) }
     }
 
+    @Test func unknownDirectionIsCorruptionNotTruncation() {
+        var data = Recording.magic + Recording.encode(Recording.Entry(direction: .toNvim, timestamp: 0, bytes: [1]))
+        data += Recording.encode(Recording.Entry(direction: .fromNvim, timestamp: 1, bytes: [2]))
+        data[Recording.magic.count + 14] = 7  // the second entry's direction byte
+        #expect(throws: Recording.ReadError.self) { try Recording.decode(data) }
+    }
+
     @Test func writerAndReplayer() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("neoplex-test-\(UUID()).nvrec")
         defer { try? FileManager.default.removeItem(at: url) }

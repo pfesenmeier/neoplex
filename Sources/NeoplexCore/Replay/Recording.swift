@@ -32,11 +32,13 @@ public enum Recording {
     public enum ReadError: Error, CustomStringConvertible {
         case notARecording
         case truncated(entry: Int)
+        case unknownDirection(entry: Int, byte: UInt8)
 
         public var description: String {
             switch self {
             case .notARecording: return "not a neoplex recording (bad magic)"
             case let .truncated(entry): return "recording ends in the middle of entry \(entry)"
+            case let .unknownDirection(entry, byte): return "entry \(entry) has unknown direction byte \(byte); the recording is corrupt"
             }
         }
     }
@@ -51,7 +53,8 @@ public enum Recording {
     }
 
     /// Parses a whole recording. A cut-off final entry (the app was killed while
-    /// writing) is dropped rather than failing the whole file.
+    /// writing) is dropped rather than failing the whole file. An unknown
+    /// direction byte is corruption, not a cut-off, and always throws.
     public static func decode(_ data: [UInt8], allowTruncatedTail: Bool = true) throws -> [Entry] {
         guard data.starts(with: magic) else { throw ReadError.notARecording }
         var entries: [Entry] = []
@@ -65,8 +68,12 @@ public enum Recording {
             return v
         }
         while i < data.count {
-            guard let dirByte = readBig(UInt8.self), let direction = Direction(rawValue: dirByte),
-                  let timestamp = readBig(UInt64.self), let length = readBig(UInt32.self),
+            let dirByte = data[i]
+            i += 1
+            guard let direction = Direction(rawValue: dirByte) else {
+                throw ReadError.unknownDirection(entry: entries.count, byte: dirByte)
+            }
+            guard let timestamp = readBig(UInt64.self), let length = readBig(UInt32.self),
                   data.count - i >= Int(length)
             else {
                 if allowTruncatedTail { break }

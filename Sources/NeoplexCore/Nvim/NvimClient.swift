@@ -61,7 +61,6 @@ public final class NvimClient: @unchecked Sendable {
     private let queue = DispatchQueue(label: "neoplex.nvim.model")
     private let handler: @Sendable (Event) -> Void
     private let recorder: RecordingWriter?
-    private let exitBox = ExitBox()
 
     // Only touched on `queue`.
     private var batcher = RedrawBatcher()
@@ -73,7 +72,6 @@ public final class NvimClient: @unchecked Sendable {
         recorder = try options.recordURL.map { try RecordingWriter(url: $0) }
 
         let queue = queue
-        let exitBox = exitBox
         let socketPath = options.socketPath
         let arguments = ["--embed", "--listen", socketPath] + options.extraArguments
             + (options.files.isEmpty ? [] : ["--"] + options.files)
@@ -85,7 +83,6 @@ public final class NvimClient: @unchecked Sendable {
             recorder: recorder,
             onStderr: { line in queue.async { handler(.stderr(line)) } },
             onExit: { [recorder] exit in
-                exitBox.exit = exit
                 recorder?.close()
                 try? FileManager.default.removeItem(atPath: socketPath)
                 queue.async { handler(.exited(exit)) }
@@ -137,7 +134,9 @@ public final class NvimClient: @unchecked Sendable {
             process.terminate()
             throw error
         } catch RPCError.connectionClosed {
-            throw StartError.exitedDuringStartup(exitBox.exit)
+            // The connection closes when stdout ends, which can be before the
+            // termination handler has the exit status, so wait for it.
+            throw StartError.exitedDuringStartup(await process.waitForExit())
         } catch let error as RPCError {
             process.terminate()
             throw StartError.rpc(error)
@@ -161,10 +160,6 @@ public final class NvimClient: @unchecked Sendable {
         let tmp = NSTemporaryDirectory()
         let candidate = (tmp as NSString).appendingPathComponent(name)
         return candidate.utf8.count < 100 ? candidate : "/tmp/" + name
-    }
-
-    private final class ExitBox: @unchecked Sendable {
-        var exit: NvimExit?
     }
 }
 

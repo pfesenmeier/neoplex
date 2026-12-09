@@ -17,42 +17,96 @@ public enum LoginEnvironment {
         fallback: [String: String] = ProcessInfo.processInfo.environment
     ) -> [String: String] {
         let shell = shell ?? fallback["SHELL"] ?? "/bin/zsh"
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: shell)
         // The marker skips anything the profile prints to stdout before env runs.
-        process.arguments = ["-l", "-i", "-c", "printf '%s\\0' \(marker); /usr/bin/env -0"]
-        process.environment = fallback
-        process.standardInput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        let stdout = Pipe()
-        process.standardOutput = stdout
+        let arguments = [shell, "-l", "-i", "-c", "printf '%s\\0' \(marker); /usr/bin/env -0"]
+        let environment = fallback.map { "\($0.key)=\($0.value)" }
 
-        let done = DispatchSemaphore(value: 0)
-        process.terminationHandler = { _ in done.signal() }
+        var fds: [Int32] = [-1, -1]
+        guard pipe(&fds) == 0 else { return fallback }
+        let (readFD, writeFD) = (fds[0], fds[1])
+        let pid: pid_t
         do {
-            try process.run()
+            pid = try spawnDetached(arguments, environment: environment, stdout: writeFD)
         } catch {
+            close(readFD)
+            close(writeFD)
             return fallback
+        }
+        close(writeFD)
+
+        let status = StatusBox()
+        let done = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            var raw: Int32 = 0
+            while waitpid(pid, &raw, 0) == -1 && errno == EINTR {}
+            status.value = raw
+            done.signal()
         }
 
         // Read on another thread so a chatty profile can't fill the pipe and stall.
         let output = OutputBox()
         let readDone = DispatchSemaphore(value: 0)
         DispatchQueue.global().async {
-            output.data = stdout.fileHandleForReading.readDataToEndOfFile()
+            output.data = FileHandle(fileDescriptor: readFD, closeOnDealloc: true).readDataToEndOfFile()
             readDone.signal()
         }
 
         if done.wait(timeout: .now() + timeout) == .timedOut {
-            // An interactive shell ignores SIGTERM, so `terminate()` would leave it running.
-            kill(process.processIdentifier, SIGKILL)
+            // An interactive shell ignores SIGTERM, so SIGTERM would leave it running.
+            // The shell leads its own process group, so this also stops anything it started.
+            kill(-pid, SIGKILL)
+            kill(pid, SIGKILL)
             return fallback
         }
         _ = readDone.wait(timeout: .now() + 1)
-        guard process.terminationStatus == 0, let env = parse(Array(output.data)), env["PATH"] != nil else {
+        // A raw wait status of 0 means the shell exited normally with status 0.
+        guard status.value == 0, let env = parse(Array(output.data)), env["PATH"] != nil else {
             return fallback
         }
         return env
+    }
+
+    /// Starts the shell in a new session, with no controlling terminal.
+    ///
+    /// When the app is launched from a terminal, an interactive shell that
+    /// shares that terminal tries to take it over, gets stopped by job control
+    /// (SIGTTOU/SIGTTIN) and only goes away at the timeout. A new session has
+    /// no terminal to fight over.
+    private static func spawnDetached(_ arguments: [String], environment: [String], stdout: Int32) throws -> pid_t {
+        var actions: posix_spawn_file_actions_t?
+        posix_spawn_file_actions_init(&actions)
+        defer { posix_spawn_file_actions_destroy(&actions) }
+        posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
+        posix_spawn_file_actions_adddup2(&actions, stdout, 1)
+        posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_WRONLY, 0)
+
+        var attributes: posix_spawnattr_t?
+        posix_spawnattr_init(&attributes)
+        defer { posix_spawnattr_destroy(&attributes) }
+        // Default signal handling and an empty mask, as a fresh process would have.
+        var defaults = sigset_t()
+        sigfillset(&defaults)
+        posix_spawnattr_setsigdefault(&attributes, &defaults)
+        var empty = sigset_t()
+        sigemptyset(&empty)
+        posix_spawnattr_setsigmask(&attributes, &empty)
+        // SETSID gives the shell its own session. CLOEXEC_DEFAULT keeps the app's
+        // other descriptors (the nvim pipes) out of the shell.
+        posix_spawnattr_setflags(
+            &attributes,
+            Int16(POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK)
+        )
+
+        let argv = arguments.map { strdup($0) } + [nil]
+        let envp = environment.map { strdup($0) } + [nil]
+        defer {
+            argv.forEach { free($0) }
+            envp.forEach { free($0) }
+        }
+        var pid: pid_t = 0
+        let result = posix_spawn(&pid, arguments[0], &actions, &attributes, argv, envp)
+        guard result == 0 else { throw POSIXError(POSIXErrorCode(rawValue: result) ?? .EIO) }
+        return pid
     }
 
     /// Parses `marker\0` followed by `env -0` output.
@@ -71,6 +125,10 @@ public enum LoginEnvironment {
 
     private final class OutputBox: @unchecked Sendable {
         var data = Data()
+    }
+
+    private final class StatusBox: @unchecked Sendable {
+        var value: Int32 = -1
     }
 }
 

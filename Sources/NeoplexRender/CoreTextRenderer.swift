@@ -74,7 +74,11 @@ public final class CoreTextRenderer: Renderer {
         guard let grid = snapshot.grids[1] else { return }
         let style = snapshot.cursorStyle
         var palette = Palette(model: snapshot, cursorAttrID: style.attrID)
-        let cursor = cursorVisible && !snapshot.busy ? cursorColumns(snapshot, grid) : (row: -1, cols: 0 ..< 0)
+        // A cursor highlight with blend=100 hides the cursor, as in nvim's TUI.
+        // Plugins use it to hide the cursor while a picker or popup is open.
+        let blendedAway = style.attrID != 0 && snapshot.highlights[style.attrID]?.blend == 100
+        let showCursor = cursorVisible && !snapshot.busy && !blendedAway
+        let cursor = showCursor ? cursorColumns(snapshot, grid) : (row: -1, cols: 0 ..< 0)
         // A block cursor recolors whole cells; a bar or underline is drawn on top.
         let blockCols = style.shape == .block ? cursor.cols : 0 ..< 0
 
@@ -298,13 +302,13 @@ private struct Palette {
         let key = cursor ? -1 - id : id
         if let hit = cache[key] { return hit }
         var resolved = ResolvedColors(attributes(id), defaults: defaults, reversed: cursor)
-        if cursor, cursorAttrID != 0 {
-            // The cursor highlight's colors, falling back to the reversed cell
-            // for any it leaves unset, as nvim's TUI does.
-            let attrs = attributes(cursorAttrID)
+        let attrs = attributes(cursorAttrID)
+        // The cursor highlight's colors, falling back to the reversed cell for
+        // any it leaves unset. A cursor highlight with `reverse` is ignored and
+        // the cell is just reversed, as nvim's TUI does.
+        if cursor, cursorAttrID != 0, !attrs.reverse {
             resolved.foreground = attrs.foreground ?? resolved.foreground
             resolved.background = attrs.background ?? resolved.background
-            if attrs.reverse { swap(&resolved.foreground, &resolved.background) }
         }
         cache[key] = resolved
         return resolved

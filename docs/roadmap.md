@@ -47,6 +47,9 @@ themselves. **Gate A:** after M4, edit real code in Neoplex for a full day.
   timestamps. `--compare` prints the `nvim --server … --remote-ui` command.
   See [testing.md](testing.md).
 
+**Status (2026-12-08):** built. Until M3 adds keyboard input, drive the
+session through `--compare`.
+
 **Exit test:** the app logs typed redraw events. `:q` quits the app.
 `:!which rg` finds tools from your shell PATH. Killing nvim with
 `kill -9` shows an error, not a hang.

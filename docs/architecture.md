@@ -12,6 +12,9 @@ NeoplexCore      (pure Swift, no AppKit; builds and tests on Linux)
   Redraw         typed redraw events, decoded from msgpack
   Model          grids keyed by id, highlight table, cursor, modes, options
   Replay         read and write recorded sessions
+  Nvim           login-shell env, finding nvim, the child process, and
+                 NvimClient: spawn → client info → version check → ui_attach,
+                 then redraw events batched up to each flush
 
 NeoplexRender    (macOS)
   Shaper         cell runs → positioned glyph runs (CoreText)
@@ -19,7 +22,7 @@ NeoplexRender    (macOS)
   MetalBackend   (M7)
 
 Neoplex.app      (AppKit)
-  Session        one nvim process + RPC + Model per window
+  Session        one NvimClient (+ Model from M2) per window
   GridView       input, IME, mouse; hosts a renderer backend
   App            menus, settings, documents
 ```

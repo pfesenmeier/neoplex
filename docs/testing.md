@@ -32,6 +32,15 @@ GUI grid to shrink while comparing.
 
 ## 3. Unit tests
 
+Run them with `scripts/test.sh` (it passes extra arguments to `swift test`,
+e.g. `scripts/test.sh --filter RPCTests`). With only the Command Line Tools
+installed, plain `swift test` can't find the swift-testing macro plugin;
+the script points the compiler at it.
+
+`NvimIntegrationTests` run a real `nvim --embed` when one is on PATH: attach,
+`:qa!`, `kill -9`, startup failure, the version check, unanswered requests,
+and recording.
+
 - msgpack: round-trips, plus fuzzing (truncated input, huge lengths,
   unknown ext types).
 - Key translation: a table of `NSEvent` descriptions → expected

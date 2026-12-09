@@ -59,9 +59,13 @@ and recording.
 - CoreText backend (`NeoplexRenderTests`, macOS only): draws into a bitmap
   and checks pixels per cell: backgrounds, reverse, the cursor, wide
   characters and every underline style.
-- Key translation: a table of `NSEvent` descriptions → expected
-  `nvim_input` strings, covering escaping, modifiers, Option-as-Meta, and
-  non-US layouts.
+- Key translation (`KeyTranslatorTests`): a table of key presses →
+  expected `nvim_input` strings, covering escaping, modifiers,
+  Option-as-Meta, the Cmd shortcuts the app keeps, and non-US layouts.
+  `KeyPress` describes an `NSEvent` without AppKit, so this runs anywhere.
+- Clipboard (`NvimIntegrationTests.clipboardGoesThroughTheGUI`): `"+`
+  yanks and pastes through the provider's requests, keeping the register
+  type.
 - `guifont` parsing.
 
 ## 4. Driving the GUI

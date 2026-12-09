@@ -14,6 +14,16 @@ final class GridView: NSView {
     /// Draw times since the last summary was logged.
     private var frameStats = FrameStats()
 
+    /// Receives keys in `nvim_input` notation.
+    var onInput: ((String) -> Void)?
+    var keyTranslator: KeyTranslator { KeyTranslator(optionAsMeta: Preferences.optionAsMeta) }
+    /// Text the input method is composing, drawn at the cursor.
+    var markedText = NSAttributedString()
+    var markedSelection = NSRange(location: 0, length: 0)
+    /// The key event being passed through `interpretKeyEvents`.
+    var interpretingEvent: NSEvent?
+    var cursorPosition: Model.Cursor { snapshot?.cursor ?? Model.Cursor(grid: 1, row: 0, col: 0) }
+
     init(renderer: Renderer) {
         self.renderer = renderer
         super.init(frame: .zero)
@@ -45,6 +55,7 @@ final class GridView: NSView {
         }
         let start = DispatchTime.now().uptimeNanoseconds
         renderer.draw(snapshot, in: context, size: bounds.size)
+        drawMarkedText(snapshot, in: context)
         frameStats.add(milliseconds: Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000)
         if frameStats.count >= 300 { logFrameStats() }
     }

@@ -1,0 +1,72 @@
+import Foundation
+
+/// Command-line options for the app.
+///
+///     Neoplex [--record <file>] [--compare] [--log-events] [--nvim <path>] [--allow-old-nvim] [files...]
+struct AppArguments {
+    /// Write every byte to and from nvim to this file (see docs/testing.md).
+    var recordURL: URL?
+    /// Print the command that attaches nvim's TUI to the same session.
+    var compare = false
+    /// Print every redraw event, not just a line per flush.
+    var logEvents = false
+    /// Use this nvim instead of searching PATH.
+    var nvimPath: String?
+    /// Attach to an nvim older than the supported minimum anyway.
+    var allowOldNvim = false
+    var files: [String] = []
+
+    static func parse(_ argv: [String]) throws -> AppArguments {
+        var result = AppArguments()
+        var args = argv.dropFirst()[...]
+        var onlyFiles = false
+        while let arg = args.popFirst() {
+            if onlyFiles {
+                result.files.append(arg)
+                continue
+            }
+            switch arg {
+            case "--":
+                onlyFiles = true
+            case "--record":
+                guard let path = args.popFirst() else { throw UsageError("--record needs a file path") }
+                result.recordURL = URL(fileURLWithPath: path)
+            case "--compare":
+                result.compare = true
+            case "--log-events":
+                result.logEvents = true
+            case "--allow-old-nvim":
+                result.allowOldNvim = true
+            case "--nvim":
+                guard let path = args.popFirst() else { throw UsageError("--nvim needs a path") }
+                result.nvimPath = path
+            case _ where arg.hasPrefix("-psn_"):
+                // Added by older macOS when launched from Finder.
+                continue
+            case _ where arg.hasPrefix("-NS") || arg.hasPrefix("-Apple"):
+                // User-defaults overrides added by Xcode and macOS; they take a value.
+                _ = args.popFirst()
+            case _ where arg.hasPrefix("--"):
+                throw UsageError("unknown option \(arg)")
+            default:
+                result.files.append(arg)
+            }
+        }
+        return result
+    }
+
+    struct UsageError: Error, CustomStringConvertible {
+        var description: String
+        init(_ message: String) { description = message }
+    }
+
+    static let usage = """
+        usage: Neoplex [--record <file>] [--compare] [--log-events] [--nvim <path>] [--allow-old-nvim] [files...]
+
+          --record <file>  record all bytes to and from nvim, for neoplex-replay
+          --compare        print the command that attaches nvim's own TUI to this session
+          --log-events     print every redraw event (default: one line per flush)
+          --nvim <path>    nvim executable to use (default: first nvim on the login-shell PATH)
+          --allow-old-nvim attach to an nvim older than the supported minimum, for development
+        """
+}

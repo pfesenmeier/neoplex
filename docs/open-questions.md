@@ -6,12 +6,12 @@ the date here.
 
 | # | Question | Blocks | Recommendation |
 |---|----------|--------|----------------|
-| 1 | Minimum Neovim version | M1 | The latest stable release when work starts. Check `:h news` for UI protocol changes, especially `ext_messages`. |
-| 2 | Minimum macOS version | M1 (M7) | macOS 14, for `NSView.displayLink`. |
-| 3 | Bundle nvim or find it on PATH? | M1, M13d | Find it on PATH first, using the login-shell environment. Add an optional bundled copy later. Bundling affects signing and entitlements. |
-| 4 | Write a msgpack codec or use a library? | M1 | Write one. It's small, has no dependency, and you control it for replay. |
+| 1 | Minimum Neovim version | M1 | **Decided 2026-12-08: 0.13.0** (nightly `0.13.0-dev` counts). Enforced in `NvimVersion.minimum`; `--allow-old-nvim` overrides it for development. Check `:h news` for UI protocol changes, especially `ext_messages`. |
+| 2 | Minimum macOS version | M1 (M7) | **Decided 2026-12-08: macOS 14**, for `NSView.displayLink`. |
+| 3 | Bundle nvim or find it on PATH? | M1, M13d | **Decided 2026-12-08 for M1: PATH** (login-shell PATH, then Homebrew locations; `--nvim` or `NEOPLEX_NVIM` override). Find it on PATH first, using the login-shell environment. Add an optional bundled copy later. Bundling affects signing and entitlements. |
+| 4 | Write a msgpack codec or use a library? | M1 | **Decided 2026-12-08: our own** (`NeoplexCore/MsgPack`). Write one. It's small, has no dependency, and you control it for replay. |
 | 5 | Which Cmd shortcuts does the app keep? | M3 | ⌘Q ⌘W ⌘N ⌘H ⌘M ⌘, ⌘`. Everything else goes to nvim as `<D-…>`. |
-| 6 | Multiple windows: one process per window, or one shared process? | M1 (shape), M13c | One process per window. Simpler and isolated. One shared process (several UIs on one nvim) forces every window to the same grid size, which is wrong for a GUI. |
+| 6 | Multiple windows: one process per window, or one shared process? | M1 (shape), M13c | **Shape decided 2026-12-08: one process per window** (`Session` owns one `NvimClient`). One process per window. Simpler and isolated. One shared process (several UIs on one nvim) forces every window to the same grid size, which is wrong for a GUI. |
 | 7 | Float border policy (should match Rex pane chrome) | M9 | Recommended default: (b). Rex's Float Pane gives a floating pane the same card look, which (b) matches best. **(a)** Leave borders as nvim draws them; only add a native shadow. **(b)** Native shadow and rounded clip around the float's grid; leave character borders. **(c)** On `win_float_pos`, query `nvim_win_get_config`; when `border` is set, draw it natively and strip the border cells. Fragile: Telescope-style plugins draw borders as text. |
 | 8 | Titlebar tabs: tabpages or buffers? | M11 | Tabpages, matching Neovim. A bufferline-style mode can come later. |
 | 9 | Statusline plugin protocol | M12 | Write `docs/statusline-protocol.md`: segment schema, update triggers, how the GUI is detected. |

@@ -1,0 +1,174 @@
+import Foundation
+
+/// Runs one embedded nvim and turns its output into typed redraw batches.
+///
+/// This is the platform-independent half of a window's Session: process,
+/// rpc, startup handshake and event batching. Events are delivered in order
+/// on a private serial queue (the "model queue" in docs/architecture.md).
+public final class NvimClient: @unchecked Sendable {
+    public struct Options: Sendable {
+        public var executable: URL
+        /// Files to open, passed after `--`.
+        public var files: [String] = []
+        public var environment: [String: String]
+        public var workingDirectory: URL?
+        public var socketPath: String = NvimClient.makeSocketPath()
+        public var recordURL: URL?
+        public var columns = 80
+        public var rows = 24
+        /// Extra arguments for nvim, before the file list (tests use `--clean`).
+        public var extraArguments: [String] = []
+        /// Attach to an nvim older than `NvimVersion.minimum` anyway, for development.
+        public var allowOlderNvim = false
+
+        public init(executable: URL, environment: [String: String]) {
+            self.executable = executable
+            self.environment = environment
+        }
+    }
+
+    public enum Event: Sendable {
+        /// One complete redraw batch, ending with `.flush`.
+        case redraw([RedrawEvent])
+        /// Any notification other than `redraw`.
+        case notification(method: String, params: [MsgPackValue])
+        /// A line nvim wrote to stderr.
+        case stderr(String)
+        /// The process ended. Always the last event.
+        case exited(NvimExit)
+    }
+
+    public enum StartError: Error, CustomStringConvertible {
+        case tooOld(found: NvimVersion, required: NvimVersion)
+        case unreadableAPIInfo
+        case exitedDuringStartup(NvimExit?)
+        case rpc(RPCError)
+
+        public var description: String {
+            switch self {
+            case let .tooOld(found, required): return "nvim \(found) is too old; Neoplex needs \(required) or newer"
+            case .unreadableAPIInfo: return "could not read the nvim version from nvim_get_api_info"
+            case let .exitedDuringStartup(exit): return "nvim exited during startup" + (exit.map { " (\($0))" } ?? "")
+            case let .rpc(error): return "nvim did not start: \(error)"
+            }
+        }
+    }
+
+    public let options: Options
+    public let process: NvimProcess
+    public var rpc: RPCConnection { process.rpc }
+
+    private let queue = DispatchQueue(label: "neoplex.nvim.model")
+    private let handler: @Sendable (Event) -> Void
+    private let recorder: RecordingWriter?
+    private let exitBox = ExitBox()
+
+    // Only touched on `queue`.
+    private var batcher = RedrawBatcher()
+
+    /// - Parameter handler: receives every event, in order, on the model queue.
+    public init(options: Options, handler: @escaping @Sendable (Event) -> Void) throws {
+        self.options = options
+        self.handler = handler
+        recorder = try options.recordURL.map { try RecordingWriter(url: $0) }
+
+        let queue = queue
+        let exitBox = exitBox
+        let socketPath = options.socketPath
+        let arguments = ["--embed", "--listen", socketPath] + options.extraArguments
+            + (options.files.isEmpty ? [] : ["--"] + options.files)
+        process = NvimProcess(
+            executable: options.executable,
+            arguments: arguments,
+            environment: options.environment,
+            workingDirectory: options.workingDirectory,
+            recorder: recorder,
+            onStderr: { line in queue.async { handler(.stderr(line)) } },
+            onExit: { [recorder] exit in
+                exitBox.exit = exit
+                recorder?.close()
+                try? FileManager.default.removeItem(atPath: socketPath)
+                queue.async { handler(.exited(exit)) }
+            })
+
+        process.rpc.setNotificationHandler { [weak self] method, params in
+            guard let self else { return }
+            // Decode on the read thread; apply in order on the model queue.
+            if method == "redraw" {
+                let events = RedrawEvent.decode(redrawParams: params)
+                queue.async { self.applyRedraw(events) }
+            } else {
+                queue.async { handler(.notification(method: method, params: params)) }
+            }
+        }
+        // No request handler yet: every request from nvim gets an "Unknown method" error.
+    }
+
+    /// The command that attaches nvim's own TUI to this session, for comparing.
+    public var compareCommand: String {
+        "nvim --server \(shellQuote(options.socketPath)) --remote-ui"
+    }
+
+    /// Spawns nvim, checks its version and attaches as a UI.
+    /// Returns the version once `nvim_ui_attach` has succeeded.
+    @discardableResult
+    public func start() async throws -> NvimVersion {
+        try process.start()
+        do {
+            rpc.notify("nvim_set_client_info", [
+                "neoplex",
+                ["major": 0, "minor": 1, "patch": 0],
+                "ui",
+                [:],
+                [:],
+            ])
+            let apiInfo = try await rpc.request("nvim_get_api_info")
+            guard let version = NvimVersion(apiInfo: apiInfo) else { throw StartError.unreadableAPIInfo }
+            guard version >= NvimVersion.minimum || options.allowOlderNvim else {
+                throw StartError.tooOld(found: version, required: NvimVersion.minimum)
+            }
+            _ = try await rpc.request("nvim_ui_attach", [
+                .int(Int64(options.columns)),
+                .int(Int64(options.rows)),
+                ["ext_linegrid": true, "rgb": true],
+            ])
+            return version
+        } catch let error as StartError {
+            process.terminate()
+            throw error
+        } catch RPCError.connectionClosed {
+            throw StartError.exitedDuringStartup(exitBox.exit)
+        } catch let error as RPCError {
+            process.terminate()
+            throw StartError.rpc(error)
+        }
+    }
+
+    public func terminate() { process.terminate() }
+
+    /// Sends keys with `nvim_input`. Never blocks.
+    public func input(_ keys: String) {
+        rpc.request("nvim_input", [.string(keys)]) { _ in }
+    }
+
+    private func applyRedraw(_ events: [RedrawEvent]) {
+        for batch in batcher.add(events) { handler(.redraw(batch)) }
+    }
+
+    /// A socket path short enough for `sun_path` (104 bytes on macOS).
+    public static func makeSocketPath() -> String {
+        let name = "neoplex-\(ProcessInfo.processInfo.processIdentifier)-\(UUID().uuidString.prefix(8)).sock"
+        let tmp = NSTemporaryDirectory()
+        let candidate = (tmp as NSString).appendingPathComponent(name)
+        return candidate.utf8.count < 100 ? candidate : "/tmp/" + name
+    }
+
+    private final class ExitBox: @unchecked Sendable {
+        var exit: NvimExit?
+    }
+}
+
+func shellQuote(_ s: String) -> String {
+    if s.allSatisfy({ $0.isLetter || $0.isNumber || "/._-+".contains($0) }) { return s }
+    return "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'"
+}

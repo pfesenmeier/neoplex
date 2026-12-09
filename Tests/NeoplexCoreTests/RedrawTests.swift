@@ -1,0 +1,148 @@
+import Foundation
+import Testing
+@testable import NeoplexCore
+
+struct RedrawTests {
+    @Test func gridLineWithRepeatsAndOmittedHighlights() {
+        let params: [MsgPackValue] = [
+            ["grid_line", [1, 2, 3, [["a", 5], ["b"], [" ", 0, 4], ["漢", 6], [""]], true]],
+        ]
+        #expect(RedrawEvent.decode(redrawParams: params) == [
+            .gridLine(grid: 1, row: 2, colStart: 3, cells: [
+                GridLineCell(text: "a", hlID: 5),
+                GridLineCell(text: "b"),
+                GridLineCell(text: " ", hlID: 0, repeatCount: 4),
+                GridLineCell(text: "漢", hlID: 6),
+                GridLineCell(text: ""),
+            ], wrap: true),
+        ])
+    }
+
+    @Test func oneBatchHoldsSeveralCalls() {
+        let params: [MsgPackValue] = [
+            ["grid_resize", [1, 80, 24]],
+            ["grid_cursor_goto", [1, 0, 0], [1, 5, 7]],
+            ["flush", []],
+        ]
+        #expect(RedrawEvent.decode(redrawParams: params) == [
+            .gridResize(grid: 1, width: 80, height: 24),
+            .gridCursorGoto(grid: 1, row: 0, col: 0),
+            .gridCursorGoto(grid: 1, row: 5, col: 7),
+            .flush,
+        ])
+    }
+
+    @Test func highlightsAndColors() {
+        let params: [MsgPackValue] = [
+            ["default_colors_set", [0xFFFFFF, 0x000000, 0xFF0000, 15, 0]],
+            ["hl_attr_define", [3, ["foreground": 0x112233, "bold": true, "undercurl": true, "special": 0xFF0000], [:], []]],
+        ]
+        var attrs = HighlightAttributes()
+        attrs.foreground = 0x112233
+        attrs.special = 0xFF0000
+        attrs.bold = true
+        attrs.underline = .undercurl
+        #expect(RedrawEvent.decode(redrawParams: params) == [
+            .defaultColorsSet(foreground: 0xFFFFFF, background: 0, special: 0xFF0000),
+            .hlAttrDefine(id: 3, attributes: attrs),
+        ])
+    }
+
+    @Test func modesAndOptions() {
+        let events = RedrawEvent.decode(redrawParams: [
+            ["mode_info_set", [true, [["name": "normal", "short_name": "n", "cursor_shape": "block", "cell_percentage": 0]]]],
+            ["mode_change", ["insert", 1]],
+            ["option_set", ["guifont", "Menlo:h14"], ["linespace", 0]],
+        ])
+        guard case let .modeInfoSet(true, modes) = events.first else {
+            Issue.record("expected mode_info_set")
+            return
+        }
+        #expect(modes.first?.cursorShape == .block)
+        #expect(modes.first?.shortName == "n")
+        #expect(events.dropFirst().elementsEqual([
+            .modeChange(mode: "insert", index: 1),
+            .optionSet(name: "guifont", value: "Menlo:h14"),
+            .optionSet(name: "linespace", value: 0),
+        ]))
+    }
+
+    @Test func unknownAndMalformedEventsDoNotThrow() {
+        let events = RedrawEvent.decode(redrawParams: [
+            ["win_viewport", [2, "w", 0, 10, 0, 0, 100, 0]],
+            ["grid_resize", ["one", 80]],
+            "not-a-batch",
+            [],
+        ])
+        #expect(events.map(\.name) == ["win_viewport", "grid_resize"])
+        guard case .unknown = events[0], case .malformed = events[1] else {
+            Issue.record("expected unknown then malformed")
+            return
+        }
+    }
+
+    @Test func batcherSplitsOnFlushAcrossNotifications() {
+        var batcher = RedrawBatcher()
+        #expect(batcher.add([.gridClear(grid: 1)]).isEmpty)
+        #expect(batcher.pendingCount == 1)
+        let batches = batcher.add([.bell, .flush, .gridClear(grid: 1), .flush, .busyStart])
+        #expect(batches == [[.gridClear(grid: 1), .bell, .flush], [.gridClear(grid: 1), .flush]])
+        #expect(batcher.pendingCount == 1)
+    }
+}
+
+struct RecordingTests {
+    @Test func roundTripAndTruncatedTail() throws {
+        let entries = [
+            Recording.Entry(direction: .toNvim, timestamp: 0, bytes: [1, 2, 3]),
+            Recording.Entry(direction: .fromNvim, timestamp: 1_500_000, bytes: []),
+            Recording.Entry(direction: .fromNvim, timestamp: .max, bytes: Array(repeating: 9, count: 1000)),
+        ]
+        let data = Recording.magic + entries.flatMap(Recording.encode)
+        #expect(try Recording.decode(data) == entries)
+        #expect(try Recording.decode(Array(data.dropLast(10))) == Array(entries.prefix(2)))
+        #expect(throws: Recording.ReadError.self) { try Recording.decode(Array(data.dropLast(10)), allowTruncatedTail: false) }
+        #expect(throws: Recording.ReadError.self) { try Recording.decode([1, 2, 3]) }
+    }
+
+    @Test func writerAndReplayer() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("neoplex-test-\(UUID()).nvrec")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let writer = try RecordingWriter(url: url)
+        let redraw = RPCMessage.notification(method: "redraw", params: [["grid_clear", [1]], ["flush", []]]).encoded
+        writer.record(.toNvim, RPCMessage.request(id: 1, method: "nvim_ui_attach", params: [80, 24, [:]]).encoded)
+        // Split one message across two chunks, as a pipe read might.
+        writer.record(.fromNvim, Array(redraw.prefix(5)))
+        writer.record(.fromNvim, Array(redraw.dropFirst(5)))
+        writer.close()
+
+        let entries = try Recording.read(contentsOf: url)
+        #expect(entries.count == 3)
+        let messages = try Replayer.messages(from: entries)
+        #expect(messages.map(\.direction) == [.toNvim, .fromNvim])
+        let batches = try Replayer.redrawBatches(from: entries)
+        #expect(batches.map(\.events) == [[.gridClear(grid: 1), .flush]])
+    }
+}
+
+struct LoginEnvironmentTests {
+    @Test func parseSkipsProfileOutput() {
+        let bytes = Array("Welcome!\n__NEOPLEX_ENV_START__\0PATH=/a:/b\0EQ=x=y\0MULTI=line1\nline2\0".utf8)
+        #expect(LoginEnvironment.parse(bytes) == ["PATH": "/a:/b", "EQ": "x=y", "MULTI": "line1\nline2"])
+        #expect(LoginEnvironment.parse(Array("PATH=/a\0".utf8)) == nil)
+    }
+
+    @Test func readsTheRealLoginShell() {
+        let env = LoginEnvironment.read(fallback: ["SHELL": ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"])
+        #expect(env["PATH"] != nil)
+        #expect(env["HOME"] != nil)
+    }
+
+    @Test func versionOrdering() {
+        let v = NvimVersion(apiInfo: [1, ["version": ["major": 0, "minor": 13, "patch": 0, "prerelease": true]]])
+        #expect(v == NvimVersion(major: 0, minor: 13, patch: 0, prerelease: true))
+        #expect(v! >= NvimVersion.minimum)
+        #expect(NvimVersion(major: 0, minor: 12, patch: 7) < NvimVersion.minimum)
+        #expect(NvimVersion(apiInfo: [1, [:]]) == nil)
+    }
+}

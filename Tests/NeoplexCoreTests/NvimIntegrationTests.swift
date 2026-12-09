@@ -146,7 +146,68 @@ struct NvimIntegrationTests {
         #expect(try !Replayer.redrawBatches(from: entries).isEmpty)
     }
 
+    /// `"+` round-trips through the GUI's clipboard requests, keeping the register type.
+    @Test func clipboardGoesThroughTheGUI() async throws {
+        var options = NvimClient.Options(executable: Self.nvim!, environment: Self.environment)
+        options.extraArguments = ["--clean", "-n"]
+        options.allowOlderNvim = true
+        options.installClipboard = true
+        let (stream, continuation) = AsyncStream<NvimClient.Event>.makeStream()
+        let client = try NvimClient(options: options) { event in
+            continuation.yield(event)
+            if case .exited = event { continuation.finish() }
+        }
+        let board = FakePasteboard()
+        client.setRequestHandler { method, params, reply in
+            switch method {
+            case ClipboardProvider.setMethod:
+                board.set(ClipboardProvider.text(lines: params[0].arrayValue!.compactMap(\.stringValue)),
+                          params[1].stringValue!)
+                reply(.success(.nil))
+            case ClipboardProvider.getMethod:
+                let (text, regtype) = board.get()
+                let lines = ClipboardProvider.lines(text: text)
+                reply(.success(.array([.array(lines.map { .string($0) }), .string(regtype)])))
+            default:
+                reply(.failure(.remote(RPCError.errorObject("Unknown method: \(method)"))))
+            }
+        }
+        try await client.start()
+
+        _ = try await client.rpc.request("nvim_exec_lua", [
+            "vim.api.nvim_buf_set_lines(0, 0, -1, false, {'one', 'two'}); vim.cmd('normal! gg\"+yj')", [],
+        ])
+        #expect(board.get() == ("one\ntwo\n", "V"))
+
+        board.set("from <another> app", "")
+        let pasted = try await client.rpc.request("nvim_exec_lua", [
+            "return {vim.fn.getreg('+'), vim.fn.getregtype('+')}", [],
+        ])
+        #expect(pasted[0]?.stringValue == "from <another> app")
+        #expect(pasted[1]?.stringValue == "v")
+
+        // Text from elsewhere ending in a newline pastes linewise.
+        board.set("x\ny\n", "")
+        let lines = try await client.rpc.request("nvim_exec_lua", [
+            "return {vim.fn.getreg('+'), vim.fn.getregtype('+')}", [],
+        ])
+        #expect(lines[0]?.stringValue == "x\ny\n")
+        #expect(lines[1]?.stringValue == "V")
+
+        client.terminate()
+        _ = await firstExit(stream)
+    }
+
     private func channelID(_ client: NvimClient) async throws -> Int64 {
         try #require(try await client.rpc.request("nvim_get_api_info")[0]?.int64Value)
     }
+}
+
+private final class FakePasteboard: @unchecked Sendable {
+    private let lock = NSLock()
+    private var text = ""
+    private var regtype = ""
+
+    func set(_ text: String, _ regtype: String) { lock.withLock { (self.text, self.regtype) = (text, regtype) } }
+    func get() -> (String, String) { lock.withLock { (text, regtype) } }
 }

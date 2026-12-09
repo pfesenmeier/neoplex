@@ -13,6 +13,7 @@ NeoplexCore      (pure Swift, no AppKit; builds and tests on Linux)
   Redraw         typed redraw events, decoded from msgpack
   Model          grids keyed by id, highlight table, cursor, modes, options
   Replay         read and write recorded sessions
+  Input          KeyTranslator: key presses → nvim_input notation (M3)
   Nvim           login-shell env, finding nvim, the child process, and
                  NvimClient: spawn → client info → version check → ui_attach,
                  then redraw events batched up to each flush

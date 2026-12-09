@@ -10,6 +10,7 @@ import NeoplexCore
 /// move a column. Ligatures are off until M5 shapes runs properly.
 public final class CoreTextRenderer: Renderer {
     public let cellSize: CGSize
+    public var font: CTFont { regular }
 
     private let regular: CTFont
     private let bold: CTFont

@@ -8,7 +8,7 @@ import NeoplexRender
 /// flush a snapshot of the model is handed to the main thread for drawing;
 /// if main hasn't taken the last one yet, the newer one replaces it.
 @MainActor
-final class Session {
+final class Session: NSObject, NSWindowDelegate {
     /// Fixed until M4 makes the window resizable.
     static let columns = 80
     static let rows = 24
@@ -18,6 +18,8 @@ final class Session {
     private let gridView: GridView
     private let statusLabel: NSTextField
     private var client: NvimClient?
+    /// True from a successful attach until nvim exits.
+    private var running = false
     private var version: NvimVersion?
     private var terminating = false
     /// Set once an error is on screen. Redraws then leave the window alone,
@@ -64,14 +66,33 @@ final class Session {
         window.contentView = content
         window.isReleasedWhenClosed = false
         window.center()
+        super.init()
+        window.delegate = self
+        window.initialFirstResponder = gridView
+        gridView.onInput = { [weak self] keys in self?.send(keys) }
     }
 
     func start() {
         window.makeKeyAndOrderFront(nil)
+        window.makeFirstResponder(gridView)
         Task { await launch() }
     }
 
-    /// Stops nvim when the app quits. M13b replaces this with `:confirm qa`.
+    /// Asks nvim to quit with `:confirm qa`, so unsaved buffers get a prompt.
+    /// Returns true when there is no running nvim to ask and the app can
+    /// quit now; otherwise the app quits when nvim exits.
+    func requestQuit() -> Bool {
+        guard running, !terminating else { return true }
+        send(#"<C-\><C-N>:confirm qa<CR>"#)
+        return false
+    }
+
+    /// ⌘W and the close button quit nvim the same way, instead of killing it.
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        requestQuit()
+    }
+
+    /// Stops nvim when the app quits.
     func terminate() {
         terminating = true
         gridView.logFrameStats()
@@ -96,6 +117,7 @@ final class Session {
         options.files = arguments.files
         options.recordURL = arguments.recordURL
         options.allowOlderNvim = arguments.allowOldNvim
+        options.installClipboard = true
         options.columns = Self.columns
         options.rows = Self.rows
         let cwd = FileManager.default.currentDirectoryPath
@@ -130,6 +152,11 @@ final class Session {
             return
         }
         self.client = client
+        client.setRequestHandler { method, params, reply in
+            // NSPasteboard belongs to the main thread. nvim waits for the
+            // reply; main never waits on nvim, so this can't deadlock.
+            DispatchQueue.main.async { reply(Clipboard.handle(method, params)) }
+        }
 
         Log.info("starting \(executable.path) (socket \(options.socketPath))")
         if let url = options.recordURL { Log.info("recording to \(url.path)") }
@@ -139,6 +166,7 @@ final class Session {
         do {
             let version = try await client.start()
             self.version = version
+            running = true
             Log.info("attached to nvim \(version)")
             if version < NvimVersion.minimum {
                 Log.info("warning: nvim \(version) is older than the supported \(NvimVersion.minimum)")
@@ -199,7 +227,13 @@ final class Session {
         }
     }
 
+    private func send(_ keys: String) {
+        guard running, !showingError else { return }
+        client?.input(keys)
+    }
+
     private func handleExit(_ exit: NvimExit) {
+        running = false
         // A startup error already explains why nvim stopped; keep it.
         if showingError { return }
         if exit.isClean || terminating {

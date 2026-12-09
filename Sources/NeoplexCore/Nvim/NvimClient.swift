@@ -20,6 +20,9 @@ public final class NvimClient: @unchecked Sendable {
         public var extraArguments: [String] = []
         /// Attach to an nvim older than `NvimVersion.minimum` anyway, for development.
         public var allowOlderNvim = false
+        /// Install `ClipboardProvider` before attaching. The client must then
+        /// answer its requests (see `setRequestHandler`).
+        public var installClipboard = false
 
         public init(executable: URL, environment: [String: String]) {
             self.executable = executable
@@ -98,7 +101,14 @@ public final class NvimClient: @unchecked Sendable {
                 queue.async { handler(.notification(method: method, params: params)) }
             }
         }
-        // No request handler yet: every request from nvim gets an "Unknown method" error.
+        // Until `setRequestHandler` is called, every request from nvim gets an
+        // "Unknown method" error.
+    }
+
+    /// Handles requests from nvim, such as the clipboard provider's. Runs on
+    /// the RPC read thread; `reply` may be called later from any thread.
+    public func setRequestHandler(_ handler: RPCConnection.RequestHandler?) {
+        rpc.setRequestHandler(handler)
     }
 
     /// The command that attaches nvim's own TUI to this session, for comparing.
@@ -123,6 +133,9 @@ public final class NvimClient: @unchecked Sendable {
             guard let version = NvimVersion(apiInfo: apiInfo) else { throw StartError.unreadableAPIInfo }
             guard version >= NvimVersion.minimum || options.allowOlderNvim else {
                 throw StartError.tooOld(found: version, required: NvimVersion.minimum)
+            }
+            if options.installClipboard {
+                _ = try await rpc.request("nvim_exec_lua", [.string(ClipboardProvider.installLua), []])
             }
             _ = try await rpc.request("nvim_ui_attach", [
                 .int(Int64(options.columns)),

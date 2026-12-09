@@ -135,6 +135,19 @@ undercurl. Recorded sessions replay to the expected grid snapshots.
 - Clipboard: `"+` and `"*` work, through pbcopy/pbpaste or a `g:clipboard`
   provider that calls the GUI over RPC.
 
+**Status (2026-12-08):** built. `KeyTranslator` (`NeoplexCore/Input`) turns
+key presses into notation and is covered by a table test; `GridView`
+feeds it from `NSEvent` and implements `NSTextInputClient`. Option as Meta
+lives in the app menu (Option Key as Meta) and in UserDefaults
+(`OptionAsMeta`: none, left, right, both; default none). The clipboard is a
+`g:clipboard` provider that calls the GUI over RPC
+(`neoplex.clipboard_set`/`_get`) and falls back to pbcopy/pbpaste when no
+Neoplex UI is attached; a config that sets `g:clipboard` wins. ⌘W, the
+close button and ⌘Q send `:confirm qa` rather than killing nvim (ahead of
+M13b). Checked by driving the app: typing with `<` and `\|`, `<C-a>`,
+`<D-k>`, `"+yy` to the Mac clipboard, `"+p` from it, and ⌘W's save prompt.
+Dead keys, Japanese IME and a day of real editing are still to do by hand.
+
 **Exit test:** edit real code for a day. Check `<C-w>`, `<D-s>`, `<M-j>`,
 `<lt>`, dead-key `é`, Japanese IME, and yank and paste between Neoplex and
 another app.

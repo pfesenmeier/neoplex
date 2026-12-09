@@ -1,4 +1,5 @@
 import CoreGraphics
+import CoreText
 import NeoplexCore
 
 /// Draws a frozen model snapshot.
@@ -9,6 +10,9 @@ public protocol Renderer: AnyObject {
     /// The size of one grid cell in points. The grid decides positions;
     /// the renderer only scales them by this.
     var cellSize: CGSize { get }
+
+    /// The regular face, for text the view draws itself (IME marked text).
+    var font: CTFont { get }
 
     /// Draws grid 1 of `snapshot` into `context`, whose origin is the
     /// bottom-left of an area `size` points large. The grid is anchored at
@@ -35,7 +39,7 @@ public struct ResolvedColors: Equatable {
 }
 
 extension CGColor {
-    static func rgb(_ color: RGBColor) -> CGColor {
+    public static func rgb(_ color: RGBColor) -> CGColor {
         CGColor(
             srgbRed: CGFloat((color >> 16) & 0xFF) / 255,
             green: CGFloat((color >> 8) & 0xFF) / 255,

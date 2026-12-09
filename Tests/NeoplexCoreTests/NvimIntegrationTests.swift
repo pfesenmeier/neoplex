@@ -233,6 +233,49 @@ struct NvimIntegrationTests {
         _ = await firstExit(stream)
     }
 
+    /// `nvim_ui_try_resize` is answered with a `grid_resize` of the new size.
+    @Test func resizeChangesTheGrid() async throws {
+        let (client, stream) = try makeClient()
+        try await client.start()
+        client.tryResize(columns: 100, rows: 30)
+        var resized = false
+        for await event in stream {
+            if case let .redraw(batch) = event, batch.contains(.gridResize(grid: 1, width: 100, height: 30)) {
+                resized = true
+                break
+            }
+        }
+        #expect(resized)
+        client.terminate()
+        _ = await firstExit(stream)
+    }
+
+    /// Files opened from Finder are edited with `:drop`, even with awkward names.
+    @Test func openEditsTheFiles() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("neoplex-open-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let first = dir.appendingPathComponent("a b%#.txt").path
+        let second = dir.appendingPathComponent("second.txt").path
+        try "one".write(toFile: first, atomically: true, encoding: .utf8)
+        try "two".write(toFile: second, atomically: true, encoding: .utf8)
+
+        let (client, stream) = try makeClient()
+        try await client.start()
+        client.open(paths: [first, second])
+        // Requests are answered in order, so this runs after the open.
+        let names = try await client.rpc.request("nvim_exec_lua", [
+            "return vim.tbl_map(function(b) return vim.api.nvim_buf_get_name(b) end, vim.tbl_filter(function(b) return vim.bo[b].buflisted and vim.api.nvim_buf_get_name(b) ~= '' end, vim.api.nvim_list_bufs()))",
+            [],
+        ])
+        let opened = Set((names.arrayValue ?? []).compactMap(\.stringValue).map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path })
+        #expect(opened == Set([first, second].map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path }))
+        let current = try await client.rpc.request("nvim_exec_lua", ["return vim.fn.getline(1)", []])
+        #expect(current.stringValue == "two")
+        client.terminate()
+        _ = await firstExit(stream)
+    }
+
     private func channelID(_ client: NvimClient) async throws -> Int64 {
         try #require(try await client.rpc.request("nvim_get_api_info")[0]?.int64Value)
     }

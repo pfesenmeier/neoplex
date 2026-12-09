@@ -188,6 +188,36 @@ public final class NvimClient: @unchecked Sendable {
         rpc.request("nvim_input", [.string(keys)]) { _ in }
     }
 
+    /// Asks nvim to resize the UI grid. nvim answers with `grid_resize`,
+    /// possibly smaller if another UI attached to the same server is smaller.
+    public func tryResize(columns: Int, rows: Int) {
+        rpc.request("nvim_ui_try_resize", [.int(Int64(columns)), .int(Int64(rows))]) { result in
+            if case let .failure(error) = result { Self.logFailure("nvim_ui_try_resize", error) }
+        }
+    }
+
+    /// Opens files with `:drop`, which switches to a window already showing
+    /// the file, or else edits it in the current window (split when that
+    /// window has unsaved changes).
+    public func open(paths: [String]) {
+        guard !paths.isEmpty else { return }
+        rpc.request("nvim_exec_lua", [.string(Self.openLua), .array(paths.map { .string($0) })]) { result in
+            if case let .failure(error) = result { Self.logFailure("opening files", error) }
+        }
+    }
+
+    static let openLua = """
+        for _, path in ipairs({...}) do
+          vim.cmd('drop ' .. vim.fn.fnameescape(path))
+        end
+        """
+
+    /// Logs to stderr, except when nvim has gone away, which is reported elsewhere.
+    private static func logFailure(_ what: String, _ error: RPCError) {
+        if case .connectionClosed = error { return }
+        FileHandle.standardError.write(Data("neoplex: \(what) failed: \(error)\n".utf8))
+    }
+
     private func applyRedraw(_ events: [RedrawEvent]) {
         for batch in batcher.add(events) { handler(.redraw(batch)) }
     }

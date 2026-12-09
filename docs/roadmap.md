@@ -167,6 +167,28 @@ another app.
 - Open files from Finder (`application(_:open:)`), sending them to the
   running session.
 
+**Status (2026-12-08):** built. `Model.cursorStyle` (`NeoplexCore/Model/CursorStyle.swift`)
+picks the current mode's shape, size, highlight and blink, with the TUI's
+defaults (25% for a bar or underline when `guicursor` gives no size; any
+zero blink timing means no blink). The CoreText backend draws the block in
+the cursor highlight's colors, falling back to the reversed cell, and
+draws bars and underlines over the text; nothing is drawn while busy.
+`GridView` blinks only in the key window and restarts the blink when the
+cursor moves or changes style. The window resizes in whole cells, has a
+20x4 minimum and remembers its frame; the view asks for
+`nvim_ui_try_resize` at most every 50ms during a live resize and once
+more when it ends. The IME rect is clamped to the view while the grid and
+window sizes differ. Files from Finder, the Dock or `open -a` go through
+`application(_:open:)` and are opened with `:drop`; ones that arrive
+before nvim is attached are queued, and `NSTreatUnknownArgumentsAsOpen` is
+off so command-line files aren't opened twice. `scripts/bundle.sh` declares
+text and data document types so Finder offers Neoplex in Open With.
+Checked by driving the app: a corner drag back and forth took the grid
+from 80x24 to 59x17 with a clean redraw, insert mode showed a bar,
+replace mode an underline, and `open -a` added a file to the running
+session. Blink timing, Japanese IME placement and a ten-second fast drag
+are still to check by hand.
+
 **Exit test:** switching modes shows the right cursor. Dragging the window
 corner quickly for ten seconds never garbles the grid.
 

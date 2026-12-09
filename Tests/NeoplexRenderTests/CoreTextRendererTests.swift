@@ -116,6 +116,67 @@ struct CoreTextRendererTests {
         #expect(bitmap.pixel(row: 2, col: 8) == 0x000000)
     }
 
+    /// The cursor at (2, 9) in mode 0 drawn with `info`.
+    func cursorModel(_ info: ModeInfo, _ extra: [RedrawEvent] = []) -> Model {
+        model(extra + [.modeInfoSet(cursorStyleEnabled: true, modes: [info]), .modeChange(mode: "insert", index: 0)])
+    }
+
+    @Test func verticalCursorIsABarAtTheLeft() {
+        var info = ModeInfo()
+        info.cursorShape = .vertical
+        info.cellPercentage = 25
+        let bitmap = render(cursorModel(info))
+        #expect(bitmap.pixel(row: 2, col: 9, fx: 0.05) == 0xFFFFFF)
+        #expect(bitmap.pixel(row: 2, col: 9, fx: 0.6) == 0x000000)
+        #expect(bitmap.pixel(row: 2, col: 9, fx: 0.95) == 0x000000)
+    }
+
+    @Test func horizontalCursorIsABarAlongTheBottom() {
+        var info = ModeInfo()
+        info.cursorShape = .horizontal
+        info.cellPercentage = 20
+        let bitmap = render(cursorModel(info))
+        #expect(bitmap.pixel(row: 2, col: 9, fy: 0.95) == 0xFFFFFF)
+        #expect(bitmap.pixel(row: 2, col: 9, fy: 0.5) == 0x000000)
+        #expect(bitmap.pixel(row: 2, col: 9, fy: 0.05) == 0x000000)
+    }
+
+    @Test func cursorHighlightSetsTheColors() {
+        var cursor = HighlightAttributes()
+        cursor.background = 0x00CC00
+        var info = ModeInfo()
+        info.cursorShape = .block
+        info.attrID = 3
+        let bitmap = render(cursorModel(info, [.hlAttrDefine(id: 3, attributes: cursor)]))
+        #expect(bitmap.pixel(row: 2, col: 9) == 0x00CC00)
+
+        info.cursorShape = .vertical
+        info.cellPercentage = 50
+        let bar = render(cursorModel(info, [.hlAttrDefine(id: 3, attributes: cursor)]))
+        #expect(bar.pixel(row: 2, col: 9, fx: 0.1) == 0x00CC00)
+        #expect(bar.pixel(row: 2, col: 9, fx: 0.9) == 0x000000)
+    }
+
+    @Test func cursorHiddenWhenBlinkedOffOrBusy() {
+        func draw(_ m: Model, visible: Bool) -> Bitmap {
+            let bitmap = render(m)
+            bitmap.context.clear(CGRect(x: 0, y: 0, width: bitmap.context.width, height: bitmap.context.height))
+            let size = CGSize(width: renderer.cellSize.width * 10, height: renderer.cellSize.height * 3)
+            renderer.draw(m, in: bitmap.context, size: size, cursorVisible: visible)
+            return bitmap
+        }
+        #expect(draw(model(), visible: false).pixel(row: 2, col: 9) == 0x000000)
+        #expect(draw(model([.busyStart]), visible: true).pixel(row: 2, col: 9) == 0x000000)
+        #expect(draw(model([.busyStart, .busyStop]), visible: true).pixel(row: 2, col: 9) == 0xFFFFFF)
+    }
+
+    @Test func gridSizeFitsWholeCells() {
+        let cell = renderer.cellSize
+        #expect(renderer.gridSize(fitting: CGSize(width: cell.width * 80, height: cell.height * 24)) == (80, 24))
+        #expect(renderer.gridSize(fitting: CGSize(width: cell.width * 80 - 1, height: cell.height * 24 + 1)) == (79, 24))
+        #expect(renderer.gridSize(fitting: .zero) == (1, 1))
+    }
+
     @Test func reverseAttributeSwapsColors() {
         var rev = HighlightAttributes()
         rev.reverse = true

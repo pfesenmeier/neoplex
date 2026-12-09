@@ -63,7 +63,7 @@ public final class CoreTextRenderer: Renderer {
         self.init(font: font)
     }
 
-    public func draw(_ snapshot: Model, in context: CGContext, size: CGSize) {
+    public func draw(_ snapshot: Model, in context: CGContext, size: CGSize, cursorVisible: Bool) {
         let defaults = snapshot.defaultColors
         context.saveGState()
         defer { context.restoreGState() }
@@ -72,15 +72,36 @@ public final class CoreTextRenderer: Renderer {
         context.fill(CGRect(origin: .zero, size: size))
 
         guard let grid = snapshot.grids[1] else { return }
-        var palette = Palette(model: snapshot)
-        let cursor = cursorColumns(snapshot, grid)
+        let style = snapshot.cursorStyle
+        var palette = Palette(model: snapshot, cursorAttrID: style.attrID)
+        let cursor = cursorVisible && !snapshot.busy ? cursorColumns(snapshot, grid) : (row: -1, cols: 0 ..< 0)
+        // A block cursor recolors whole cells; a bar or underline is drawn on top.
+        let blockCols = style.shape == .block ? cursor.cols : 0 ..< 0
 
         for r in 0 ..< grid.height {
             let top = size.height - CGFloat(r) * cellSize.height
             let row = grid.rows[r]
-            let cursorCols = cursor.row == r ? cursor.cols : 0 ..< 0
+            let cursorCols = cursor.row == r ? blockCols : 0 ..< 0
             drawBackgrounds(row, cursorCols: cursorCols, top: top, palette: &palette, context: context)
             drawText(row, cursorCols: cursorCols, top: top, palette: &palette, context: context)
+        }
+        if style.shape != .block, !cursor.cols.isEmpty {
+            let top = size.height - CGFloat(cursor.row) * cellSize.height
+            let hlID = grid[cursor.row, cursor.cols.lowerBound].hlID
+            drawBarCursor(style, cols: cursor.cols, top: top, color: palette.colors(hlID, cursor: true).background, context: context)
+        }
+    }
+
+    /// A vertical bar at the left of the cell, or a horizontal bar along its
+    /// bottom (across both halves of a wide character).
+    private func drawBarCursor(_ style: CursorStyle, cols: Range<Int>, top: CGFloat, color: RGBColor, context: CGContext) {
+        let fraction = CGFloat(style.cellPercentage) / 100
+        let rect = cellRect(cols, top: top)
+        context.setFillColor(.rgb(color))
+        if style.shape == .vertical {
+            context.fill(CGRect(x: rect.minX, y: rect.minY, width: max(1, (cellSize.width * fraction).rounded()), height: rect.height))
+        } else {
+            context.fill(CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: max(1, (cellSize.height * fraction).rounded())))
         }
     }
 
@@ -98,9 +119,9 @@ public final class CoreTextRenderer: Renderer {
         let defaultBackground = palette.defaults.background
         var col = 0
         while col < row.count {
-            let bg = palette.colors(row[col].hlID, reversed: cursorCols.contains(col)).background
+            let bg = palette.colors(row[col].hlID, cursor: cursorCols.contains(col)).background
             var end = col + 1
-            while end < row.count, palette.colors(row[end].hlID, reversed: cursorCols.contains(end)).background == bg {
+            while end < row.count, palette.colors(row[end].hlID, cursor: cursorCols.contains(end)).background == bg {
                 end += 1
             }
             if bg != defaultBackground {
@@ -112,7 +133,7 @@ public final class CoreTextRenderer: Renderer {
     }
 
     /// Draws glyphs and lines for runs of cells that share an hl id. A run
-    /// also breaks at the cursor, which draws with reversed colors.
+    /// also breaks at a block cursor, which draws in its own colors.
     private func drawText(_ row: [Cell], cursorCols: Range<Int>, top: CGFloat, palette: inout Palette, context: CGContext) {
         var col = 0
         while col < row.count {
@@ -122,7 +143,7 @@ public final class CoreTextRenderer: Renderer {
             while end < row.count, row[end].hlID == hlID, cursorCols.contains(end) == inCursor { end += 1 }
 
             let attributes = palette.attributes(hlID)
-            let colors = palette.colors(hlID, reversed: inCursor)
+            let colors = palette.colors(hlID, cursor: inCursor)
             drawGlyphs(row, col ..< end, attributes: attributes, color: colors.foreground, top: top, context: context)
             drawLines(col ..< end, attributes: attributes, colors: colors, top: top, context: context)
             col = end
@@ -259,20 +280,32 @@ public final class CoreTextRenderer: Renderer {
 private struct Palette {
     let defaults: Model.DefaultColors
     private let highlights: [Int: HighlightAttributes]
+    /// The cursor's highlight; 0 reverses the cell under it.
+    private let cursorAttrID: Int
     private var cache: [Int: ResolvedColors] = [:]
 
-    init(model: Model) {
+    init(model: Model, cursorAttrID: Int) {
         defaults = model.defaultColors
         highlights = model.highlights
+        self.cursorAttrID = cursorAttrID
     }
 
     func attributes(_ id: Int) -> HighlightAttributes { highlights[id] ?? HighlightAttributes() }
 
-    mutating func colors(_ id: Int, reversed: Bool) -> ResolvedColors {
-        // Reversed entries use negative keys; real hl ids are never negative.
-        let key = reversed ? -1 - id : id
+    /// The colors of a cell with hl id `id`, or of the cursor over it.
+    mutating func colors(_ id: Int, cursor: Bool) -> ResolvedColors {
+        // Cursor entries use negative keys; real hl ids are never negative.
+        let key = cursor ? -1 - id : id
         if let hit = cache[key] { return hit }
-        let resolved = ResolvedColors(attributes(id), defaults: defaults, reversed: reversed)
+        var resolved = ResolvedColors(attributes(id), defaults: defaults, reversed: cursor)
+        if cursor, cursorAttrID != 0 {
+            // The cursor highlight's colors, falling back to the reversed cell
+            // for any it leaves unset, as nvim's TUI does.
+            let attrs = attributes(cursorAttrID)
+            resolved.foreground = attrs.foreground ?? resolved.foreground
+            resolved.background = attrs.background ?? resolved.background
+            if attrs.reverse { swap(&resolved.foreground, &resolved.background) }
+        }
         cache[key] = resolved
         return resolved
     }

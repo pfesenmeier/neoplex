@@ -4,7 +4,8 @@ import Foundation
 ///
 /// Apps started from Finder or the Dock get a bare launchd environment, so
 /// tools installed through Homebrew, mise, nix and so on aren't on PATH.
-/// Running `$SHELL -l -c env` picks up the user's profile.
+/// Running `$SHELL -l -i -c env` picks up the user's profile and rc file;
+/// mise, nvm and similar tools often add to PATH only in `.zshrc`.
 public enum LoginEnvironment {
     private static let marker = "__NEOPLEX_ENV_START__"
 
@@ -19,7 +20,7 @@ public enum LoginEnvironment {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: shell)
         // The marker skips anything the profile prints to stdout before env runs.
-        process.arguments = ["-l", "-c", "printf '%s\\0' \(marker); /usr/bin/env -0"]
+        process.arguments = ["-l", "-i", "-c", "printf '%s\\0' \(marker); /usr/bin/env -0"]
         process.environment = fallback
         process.standardInput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice

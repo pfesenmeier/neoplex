@@ -95,7 +95,13 @@ struct NvimIntegrationTests {
         // Stands in for an nvim that dies before answering anything.
         let options = NvimClient.Options(executable: URL(fileURLWithPath: "/usr/bin/false"), environment: Self.environment)
         let client = try NvimClient(options: options) { _ in }
-        await #expect(throws: NvimClient.StartError.self) { try await client.start() }
+        do {
+            try await client.start()
+            Issue.record("start() should have thrown")
+        } catch let NvimClient.StartError.exitedDuringStartup(exit) {
+            // The status must be there even though stdout closes first.
+            #expect(exit == NvimExit(reason: .exited, code: 1))
+        }
     }
 
     @Test func tooOldIsRefused() async throws {

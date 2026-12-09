@@ -23,6 +23,10 @@ final class Session {
     /// Set once an error is on screen. Redraws then leave the window alone,
     /// so the error stays visible.
     private var showingError = false
+    /// True while `client.start()` is running. An exit that arrives then is
+    /// held, because the startup error explains it better.
+    private var starting = false
+    private var exitDuringStartup: NvimExit?
     private let onCleanExit: () -> Void
 
     /// - Parameter onCleanExit: called when nvim exits normally (`:q`).
@@ -130,6 +134,8 @@ final class Session {
         Log.info("starting \(executable.path) (socket \(options.socketPath))")
         if let url = options.recordURL { Log.info("recording to \(url.path)") }
 
+        starting = true
+        defer { starting = false }
         do {
             let version = try await client.start()
             self.version = version
@@ -142,6 +148,7 @@ final class Session {
                 print("Compare with nvim's own TUI:\n  \(client.compareCommand)")
                 fflush(stdout)
             }
+            if let exit = exitDuringStartup { handleExit(exit) }
         } catch {
             showError("\(error)")
         }
@@ -184,11 +191,21 @@ final class Session {
         case .notification, .stderr:
             break
         case let .exited(exit):
-            if exit.isClean || terminating {
-                onCleanExit()
+            if starting {
+                exitDuringStartup = exit
             } else {
-                showError("nvim \(exit).\n\nThe session has ended. Close this window to quit.")
+                handleExit(exit)
             }
+        }
+    }
+
+    private func handleExit(_ exit: NvimExit) {
+        // A startup error already explains why nvim stopped; keep it.
+        if showingError { return }
+        if exit.isClean || terminating {
+            onCleanExit()
+        } else {
+            showError("nvim \(exit).\n\nThe session has ended. Close this window to quit.")
         }
     }
 

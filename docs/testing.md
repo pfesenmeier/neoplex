@@ -11,6 +11,10 @@
 - Rendering bugs become test cases: save the recording under
   `Tests/Fixtures/`, commit the expected snapshot, and the test fails if
   the model changes. These tests need no GUI and run on Linux CI.
+- Resize jitter (M4): record a live-resize drag with mini.starter open.
+  The replay shows whether the starter text's column moves monotonically,
+  and how often a flush has the new grid size but the old padding (that
+  decides whether same-frame reflow waits for a second flush).
 - Once there are two backends (M7), recordings also produce **image
   snapshots** on macOS, so CoreText and Metal frames can be diffed.
 

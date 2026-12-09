@@ -134,16 +134,54 @@ another app.
 - `mode_info_set` and `mode_change`: block, vertical and horizontal cursor
   shapes, `cell_percentage`, cursor `attr_id` (0 reverses the cell), blink
   timings, `busy_start`/`busy_stop`.
-- Resizable window. Call `nvim_ui_try_resize` (debounced during live
-  resize). Until the matching `grid_resize` arrives, draw the grid
-  anchored top-left and fill the rest with the default background.
+- Resizable window. Call `nvim_ui_try_resize` during live resize,
+  **throttled, not debounced**: at most one request in flight, and when
+  it is answered send the newest size. A trailing debounce leaves stale
+  content on screen for the whole drag and then jumps it in one leap.
+- Until the matching `grid_resize` arrives, draw the last flushed grid
+  and fill the rest with the default background. Anchor it to the window
+  edge that stays still on screen (top-left for the usual bottom-right
+  drag; right or bottom when dragging the left or top edge), so text
+  doesn't slide with the mouse and snap back.
+- **Same-frame reflow** (Rex's "smooth resizing"): during live resize,
+  when the window size changes, wait a bounded time (about one frame)
+  for the matching `grid_resize` and its `flush`, then present. Fall
+  back to the stale grid if it doesn't come. This is the one sanctioned
+  exception to architecture invariant 4. See open question 16.
+- Centered content (mini.starter, alpha, dashboards) is the case to test
+  for: see "Why centered text jumps" below.
 - Refine IME `firstRect(forCharacterRange:)` using the cursor's pixel
   position.
 - Open files from Finder (`application(_:open:)`), sending them to the
   running session.
 
 **Exit test:** switching modes shows the right cursor. Dragging the window
-corner quickly for ten seconds never garbles the grid.
+corner quickly for ten seconds never garbles the grid. With mini.starter
+open, dragging any edge or corner slowly moves the centered text in steps
+of one cell, never back and forth and never in larger leaps.
+
+**Why centered text jumps.** Seen in other clients while dragging a window
+with mini.starter open. Three causes stack up:
+
+1. *Latency.* The window changes size at once; the new grid arrives a
+   round trip (plus any debounce) later. Until then the old content,
+   centered for the old width, is drawn in the new window, so it sits
+   off-center and then snaps over. Throttling and same-frame reflow
+   address this.
+2. *Plugin redraw.* mini.starter recenters on `VimResized`, which can
+   land in a later `flush` than the `grid_resize`. For one batch the new
+   grid holds the old padding. Present only on `flush` (already an
+   invariant), and if same-frame reflow is on, it may need to wait for
+   the second flush too. Check with a recording before deciding.
+3. *Cell quantization.* The grid is whole cells, and centering pads with
+   `floor((columns - width) / 2)`, so the text moves one cell every two
+   columns. The fractional leftover (window width mod cell width) sits on
+   the right and bottom, so the text is up to half a cell off the
+   window's true center. This can't be removed, only made calmer: either
+   set `contentResizeIncrements` to the cell size so the window itself
+   snaps by cells (Terminal.app), or split the leftover evenly on both
+   sides (which moves all text by sub-cell amounts while dragging).
+   Decide in open question 16.
 
 ### M4b. Restart, connect and detach
 **Goal:** Neovim's UI lifecycle commands work as well as they do in the

@@ -59,7 +59,9 @@ input (keys, mouse, resize) ─▶ RPC write (serialized) ─▶ nvim stdin
 2. The model is multigrid-shaped from M2: `grids: [GridID: Grid]`.
 3. Every request from nvim gets a response.
 4. The GUI never blocks on nvim from the main thread. Use asynchronous
-   requests with callbacks, or `async`.
+   requests with callbacks, or `async`. One exception, if adopted (open
+   question 16): during live resize the main thread may wait about one
+   frame for the resized grid, then draws whatever it has.
 5. One `Session` per window. Nothing global holds nvim state.
 6. A `Session` outlives its connection. `:restart` and `:connect` swap
    the nvim connection (stdio to a child, or a Unix socket) inside the

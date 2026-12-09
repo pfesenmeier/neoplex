@@ -8,6 +8,10 @@ do {
     exit(2)
 }
 
+// Without this AppKit also opens the file arguments as documents, so they
+// would reach `application(_:open:)` on top of being passed to nvim.
+UserDefaults.standard.register(defaults: ["NSTreatUnknownArgumentsAsOpen": "NO"])
+
 let app = NSApplication.shared
 let delegate = AppDelegate(arguments: arguments)
 app.delegate = delegate

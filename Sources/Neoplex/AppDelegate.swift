@@ -11,12 +11,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         self.arguments = arguments
     }
 
+    /// The session is made here, not at didFinishLaunching, because files a
+    /// Finder launch opens arrive between the two.
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        session = Session(arguments: arguments) { NSApp.terminate(nil) }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = makeMainMenu()
-        let session = Session(arguments: arguments) { NSApp.terminate(nil) }
-        self.session = session
-        session.start()
+        session?.start()
         NSApp.activate()
+    }
+
+    /// Files opened from Finder, the Dock or `open -a`.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        let paths = urls.filter(\.isFileURL).map(\.path)
+        guard !paths.isEmpty else { return }
+        session?.open(paths: paths)
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }

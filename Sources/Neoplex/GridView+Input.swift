@@ -114,9 +114,13 @@ extension GridView {
             start = CTLineGetOffsetForStringIndex(line, lower, nil)
             width = max(cell.width, CTLineGetOffsetForStringIndex(line, upper, nil) - start)
         }
-        let rect = NSRect(x: CGFloat(cursor.col) * cell.width + start,
+        var rect = NSRect(x: CGFloat(cursor.col) * cell.width + start,
                           y: bounds.height - CGFloat(cursor.row + 1) * cell.height,
                           width: width, height: cell.height)
+        // Between a window resize and nvim's matching grid_resize the cursor
+        // can sit outside the view; keep the candidate window next to it anyway.
+        rect.origin.x = min(max(rect.origin.x, 0), max(0, bounds.width - rect.width))
+        rect.origin.y = min(max(rect.origin.y, 0), max(0, bounds.height - rect.height))
         guard let window else { return rect }
         return window.convertToScreen(convert(rect, to: nil))
     }

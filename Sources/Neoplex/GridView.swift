@@ -16,6 +16,15 @@ final class GridView: NSView {
 
     /// Receives keys in `nvim_input` notation.
     var onInput: ((String) -> Void)?
+    /// Receives the grid size that fits the view, whenever the view's size
+    /// changes. During a live resize it is sent at most every `resizeInterval`.
+    var onResize: ((_ columns: Int, _ rows: Int) -> Void)?
+    private static let resizeInterval: TimeInterval = 0.05
+    private var resizePending = false
+
+    /// False while a blinking cursor is in its off phase.
+    private var cursorOn = true
+    private var blinkTimer: Timer?
     var keyTranslator: KeyTranslator { KeyTranslator(optionAsMeta: Preferences.optionAsMeta) }
     /// Text the input method is composing, drawn at the cursor.
     var markedText = NSAttributedString()
@@ -42,9 +51,78 @@ final class GridView: NSView {
                height: (renderer.cellSize.height * CGFloat(rows)).rounded(.up))
     }
 
+    /// How many cells fit in the view as it is now.
+    var fittingGridSize: (columns: Int, rows: Int) { renderer.gridSize(fitting: bounds.size) }
+
     func present(_ snapshot: Model) {
+        let old = self.snapshot
         self.snapshot = snapshot
+        // The blink starts over when the cursor moves or changes style, so it
+        // is always visible right after typing.
+        if old?.cursor != snapshot.cursor || old?.cursorStyle != snapshot.cursorStyle {
+            restartBlink()
+        }
         needsDisplay = true
+    }
+
+    /// Call when the window becomes or stops being key: only the key window blinks.
+    func windowKeyChanged() {
+        restartBlink()
+        needsDisplay = true
+    }
+
+    private func restartBlink() {
+        blinkTimer?.invalidate()
+        blinkTimer = nil
+        if !cursorOn {
+            cursorOn = true
+            needsDisplay = true
+        }
+        guard let blink = snapshot?.cursorStyle.blink, window?.isKeyWindow == true else { return }
+        scheduleBlink(after: blink.wait)
+    }
+
+    private func scheduleBlink(after milliseconds: Int) {
+        let timer = Timer(timeInterval: Double(milliseconds) / 1000, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.blinkTick() }
+        }
+        // Keep blinking while a menu is open or the window is being resized.
+        RunLoop.main.add(timer, forMode: .common)
+        blinkTimer = timer
+    }
+
+    private func blinkTick() {
+        guard let blink = snapshot?.cursorStyle.blink else { return restartBlink() }
+        cursorOn.toggle()
+        needsDisplay = true
+        scheduleBlink(after: cursorOn ? blink.on : blink.off)
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        let changed = newSize != frame.size
+        super.setFrameSize(newSize)
+        guard changed else { return }
+        if inLiveResize {
+            // Throttled rather than debounced, so the grid keeps up while dragging.
+            guard !resizePending else { return }
+            resizePending = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.resizeInterval) { [weak self] in
+                MainActor.assumeIsolated { self?.sendResize() }
+            }
+        } else {
+            sendResize()
+        }
+    }
+
+    override func viewDidEndLiveResize() {
+        super.viewDidEndLiveResize()
+        sendResize()
+    }
+
+    private func sendResize() {
+        resizePending = false
+        let size = fittingGridSize
+        onResize?(size.columns, size.rows)
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -54,7 +132,7 @@ final class GridView: NSView {
             return
         }
         let start = DispatchTime.now().uptimeNanoseconds
-        renderer.draw(snapshot, in: context, size: bounds.size)
+        renderer.draw(snapshot, in: context, size: bounds.size, cursorVisible: cursorOn)
         drawMarkedText(snapshot, in: context)
         frameStats.add(milliseconds: Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000)
         if frameStats.count >= 300 { logFrameStats() }

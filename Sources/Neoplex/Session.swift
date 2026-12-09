@@ -9,9 +9,14 @@ import NeoplexRender
 /// if main hasn't taken the last one yet, the newer one replaces it.
 @MainActor
 final class Session: NSObject, NSWindowDelegate {
-    /// Fixed until M4 makes the window resizable.
-    static let columns = 80
-    static let rows = 24
+    /// The window's size on first launch. After that it keeps the size and
+    /// position it was last closed with.
+    static let initialColumns = 80
+    static let initialRows = 24
+    /// The smallest window, in cells.
+    static let minimumColumns = 20
+    static let minimumRows = 4
+    private static let frameName = "Neoplex"
 
     private let arguments: AppArguments
     private let window: NSWindow
@@ -33,6 +38,10 @@ final class Session: NSObject, NSWindowDelegate {
     /// Set while the app waits to hear whether a quit goes ahead: true once
     /// nvim exits, false when the user cancels it in nvim.
     private var quitAnswer: ((Bool) -> Void)?
+    /// The grid size last asked of nvim, so each new size is sent once.
+    private var requestedSize: (columns: Int, rows: Int)?
+    /// Files opened from Finder before nvim was ready for them.
+    private var pendingOpen: [String] = []
 
     /// - Parameter onCleanExit: called when nvim exits normally (`:q`).
     init(arguments: AppArguments, onCleanExit: @escaping () -> Void) {
@@ -40,7 +49,7 @@ final class Session: NSObject, NSWindowDelegate {
         self.onCleanExit = onCleanExit
 
         gridView = GridView(renderer: CoreTextRenderer())
-        let size = gridView.size(columns: Self.columns, rows: Self.rows)
+        let size = gridView.size(columns: Self.initialColumns, rows: Self.initialRows)
         gridView.frame = NSRect(origin: .zero, size: size)
         gridView.autoresizingMask = [.width, .height]
 
@@ -62,17 +71,22 @@ final class Session: NSObject, NSWindowDelegate {
 
         window = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),
-            styleMask: [.titled, .closable, .miniaturizable],
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false)
         window.title = "Neoplex"
         window.contentView = content
         window.isReleasedWhenClosed = false
-        window.center()
+        // Drag in whole cells, so no sliver of background is left at the edges.
+        window.contentResizeIncrements = gridView.renderer.cellSize
+        window.contentMinSize = gridView.size(columns: Self.minimumColumns, rows: Self.minimumRows)
+        if !window.setFrameUsingName(Self.frameName) { window.center() }
+        window.setFrameAutosaveName(Self.frameName)
         super.init()
         window.delegate = self
         window.initialFirstResponder = gridView
         gridView.onInput = { [weak self] keys in self?.send(keys) }
+        gridView.onResize = { [weak self] columns, rows in self?.resize(columns: columns, rows: rows) }
     }
 
     func start() {
@@ -90,6 +104,28 @@ final class Session: NSObject, NSWindowDelegate {
         if let answer { quitAnswer = answer }
         send(client.quitKeys)
         return false
+    }
+
+    /// Opens files in nvim, for example from Finder or the Dock. Files that
+    /// arrive before nvim is running are opened once it is.
+    func open(paths: [String]) {
+        if running, let client {
+            client.open(paths: paths)
+        } else {
+            pendingOpen += paths
+        }
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) { gridView.windowKeyChanged() }
+    func windowDidResignKey(_ notification: Notification) { gridView.windowKeyChanged() }
+
+    /// Asks nvim for a new grid size. The view keeps drawing the old grid,
+    /// anchored top-left, until nvim's `grid_resize` arrives.
+    private func resize(columns: Int, rows: Int) {
+        guard running, !showingError, let client else { return }
+        guard requestedSize?.columns != columns || requestedSize?.rows != rows else { return }
+        requestedSize = (columns, rows)
+        client.tryResize(columns: columns, rows: rows)
     }
 
     /// ⌘W and the close button quit nvim the same way, instead of killing it.
@@ -119,12 +155,17 @@ final class Session: NSObject, NSWindowDelegate {
         }
 
         var options = NvimClient.Options(executable: executable, environment: environment)
-        options.files = arguments.files
+        // Files from Finder that arrived while the login shell ran are opened
+        // like command-line files; later ones wait for the attach.
+        options.files = arguments.files + pendingOpen
+        pendingOpen = []
         options.recordURL = arguments.recordURL
         options.allowOlderNvim = arguments.allowOldNvim
         options.installClipboard = true
-        options.columns = Self.columns
-        options.rows = Self.rows
+        let size = gridView.fittingGridSize
+        options.columns = size.columns
+        options.rows = size.rows
+        requestedSize = size
         let cwd = FileManager.default.currentDirectoryPath
         // Finder launches start in "/", which is never what you want to edit.
         options.workingDirectory = URL(fileURLWithPath: cwd == "/" ? NSHomeDirectory() : cwd)
@@ -181,7 +222,14 @@ final class Session: NSObject, NSWindowDelegate {
                 print("Compare with nvim's own TUI:\n  \(client.compareCommand)")
                 fflush(stdout)
             }
-            if let exit = exitDuringStartup { handleExit(exit) }
+            if let exit = exitDuringStartup { return handleExit(exit) }
+            // The window may have changed size, or files arrived, during startup.
+            let size = gridView.fittingGridSize
+            resize(columns: size.columns, rows: size.rows)
+            if !pendingOpen.isEmpty {
+                client.open(paths: pendingOpen)
+                pendingOpen = []
+            }
         } catch {
             showError("\(error)")
         }

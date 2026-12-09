@@ -17,7 +17,23 @@ public protocol Renderer: AnyObject {
     /// Draws grid 1 of `snapshot` into `context`, whose origin is the
     /// bottom-left of an area `size` points large. The grid is anchored at
     /// the top-left; any space left over is filled with the default background.
-    func draw(_ snapshot: Model, in context: CGContext, size: CGSize)
+    ///
+    /// The cursor is drawn in the current mode's style when `cursorVisible`
+    /// is true and nvim isn't busy. The view turns it off for blinking.
+    func draw(_ snapshot: Model, in context: CGContext, size: CGSize, cursorVisible: Bool)
+}
+
+extension Renderer {
+    public func draw(_ snapshot: Model, in context: CGContext, size: CGSize) {
+        draw(snapshot, in: context, size: size, cursorVisible: true)
+    }
+
+    /// How many whole cells fit in an area `size` points large. At least one
+    /// of each, so nvim is never asked for an empty grid.
+    public func gridSize(fitting size: CGSize) -> (columns: Int, rows: Int) {
+        (max(1, Int((size.width / cellSize.width).rounded(.down))),
+         max(1, Int((size.height / cellSize.height).rounded(.down))))
+    }
 }
 
 /// Turns highlight attributes into final colors, the way nvim's TUI does.

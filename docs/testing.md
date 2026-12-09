@@ -48,7 +48,27 @@ and recording.
   non-US layouts.
 - `guifont` parsing.
 
-## 4. Manual exit tests
+## 4. Driving the GUI
+
+macOS automation (accessibility, Claude's computer-use tools) targets apps
+by bundle identifier, and a bare SwiftPM executable has none.
+`scripts/bundle.sh` builds Neoplex and wraps it in `.build/Neoplex.app`
+with the identifier `dev.neoplex.Neoplex` and an ad-hoc signature.
+
+```sh
+scripts/bundle.sh
+open .build/Neoplex.app --stdout neoplex.log --stderr neoplex.log --args --allow-old-nvim
+```
+
+Arguments go after `--args`. `--stdout`/`--stderr` keep the redraw log,
+which `open` would otherwise discard. Rebuild the bundle after each
+`swift build`; it holds a copy of the binary, not a link.
+
+Once launched, the app can be screenshotted, clicked, typed into and
+driven through its menu in the background. To capture a window from the
+shell instead, pass its CGWindowID to `screencapture -x -o -l <id>`.
+
+## 5. Manual exit tests
 
 Each milestone in [roadmap.md](roadmap.md) has an exit test. Record the
 date and Neovim version when one passes, so later regressions are easier

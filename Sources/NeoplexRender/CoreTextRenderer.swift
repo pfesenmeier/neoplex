@@ -130,7 +130,17 @@ public final class CoreTextRenderer: Renderer {
         // shaper knows the glyph has two cells.
         var end = cols.upperBound
         while end < row.count, row[end].text.isEmpty { end += 1 }
-        let runs = shaper.shape(row[cols.lowerBound ..< end].map(\.text), bold: attributes.bold, italic: attributes.italic)
+        // Box-drawing and block characters are drawn as shapes, so the font
+        // sees blanks in their place.
+        var boxCols: [Int] = []
+        let texts = (cols.lowerBound ..< end).map { col in
+            let text = row[col].text
+            guard BoxDrawing.handles(text) else { return text }
+            boxCols.append(col)
+            return " "
+        }
+        if !boxCols.isEmpty { drawBoxes(row, boxCols, color: color, top: top, context: context) }
+        let runs = shaper.shape(texts, bold: attributes.bold, italic: attributes.italic)
         guard !runs.isEmpty else { return }
 
         let left = CGFloat(cols.lowerBound) * cellSize.width
@@ -149,6 +159,40 @@ public final class CoreTextRenderer: Renderer {
                 context.setLineWidth(run.emboldenWidth / run.scale)
             }
             CTFontDrawGlyphs(run.font, run.glyphs, run.positions, run.glyphs.count, context)
+            context.restoreGState()
+        }
+    }
+
+    private func drawBoxes(_ row: [Cell], _ cols: [Int], color: RGBColor, top: CGFloat, context: CGContext) {
+        context.saveGState()
+        defer { context.restoreGState() }
+        context.setFillColor(.rgb(color))
+        context.setStrokeColor(.rgb(color))
+        context.setLineCap(.butt)
+        for col in cols {
+            let shapes = BoxDrawing.shapes(for: row[col].text, cell: cellSize, thickness: lineThickness)
+            context.saveGState()
+            // Cell coordinates with y going down, clipped to the cell.
+            context.translateBy(x: CGFloat(col) * cellSize.width, y: top)
+            context.scaleBy(x: 1, y: -1)
+            context.clip(to: CGRect(origin: .zero, size: cellSize))
+            for shape in shapes {
+                switch shape {
+                case let .rect(r):
+                    context.fill(r)
+                case let .fill(path):
+                    context.addPath(path)
+                    context.fillPath()
+                case let .stroke(path, width):
+                    context.setLineWidth(width)
+                    context.addPath(path)
+                    context.strokePath()
+                case let .shade(r, alpha):
+                    context.setAlpha(alpha)
+                    context.fill(r)
+                    context.setAlpha(1)
+                }
+            }
             context.restoreGState()
         }
     }

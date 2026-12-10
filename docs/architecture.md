@@ -29,6 +29,8 @@ NeoplexRender    (macOS)
                  fallback cascade and cell metrics (M5)
   Shaper         cell runs → positioned glyph runs (CoreText, M5), cached;
                  the backend only draws the runs
+  BoxDrawing     box, block and Powerline characters → cell-filling
+                 rects and paths, instead of font glyphs (M5)
   CoreTextRenderer  first backend (M2)
   MetalBackend   (M7)
 

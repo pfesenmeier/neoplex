@@ -86,7 +86,9 @@ NEOPLEX_NVIM=~/.local/bin/nvim-nightly scripts/test.sh
   list, synthesized bold and italic (Monaco has neither), `linespace`, and
   the shaper: glyphs in their cells, ligatures, emoji scaled into one cell,
   wide characters. The 0xProto contextual-alternates test skips when that
-  font isn't installed.
+  font isn't installed. `BoxDrawingTests` check that every character in
+  the drawn ranges has shapes, and that lines join across cells and across
+  tall rows, in pixels.
 
 ## 4. Driving the GUI
 

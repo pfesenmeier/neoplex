@@ -389,6 +389,14 @@ Checked over the socket: `:set guifont=Menlo:h16 linespace=4`, a missing
 first font with a fallback, and back to the config's 0xProto. Each one
 rebuilt the cell size and resized the grid. In the app, View › Bigger,
 Smaller and Actual Size, and the ⌘+ ⌘− ⌘0 keys, all worked by hand.
+`BoxDrawing` draws U+2500–U+259F (lines, including heavy, double, dashed,
+rounded and diagonal ones, then blocks, shades and quadrants) and the
+Powerline separators U+E0B0–E0B4 and E0B6 as shapes that fill the cell.
+The font's glyphs for these are sized to the font, so with a tall line
+height (0xProto 12 has 19-point rows) vertical lines and borders broke
+between rows. The shaper sees those cells as blanks. Checked in the app:
+light, heavy, double and mixed boxes, a float with a rounded border,
+blocks and Powerline arrows all join up.
 
 **Exit test:** your own font with ligatures, a CJK file, an emoji-heavy
 Markdown file, and `:set guifont=…` changed at runtime. All of them line up

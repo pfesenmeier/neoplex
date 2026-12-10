@@ -755,10 +755,47 @@ earlier milestones.
   ext_* toggles.
 - **M13b. Documents:** Open With, file associations, drag and drop, and a
   `neoplex` CLI launcher. ⌘Q with unsaved buffers runs `:confirm qa`.
-- **M13c. Multiple windows:** following the decision in open-questions.
+- **M13c. Multiple windows:** following the decision in open-questions
+  (#6, one nvim per window). ⌘N opens a window with a fresh nvim; menu
+  actions go to the key window's session; each window saves its own
+  frame; quitting asks every session. Plus a **Dock menu**
+  (right-click the Dock icon) listing running servers, most recent
+  first, with the ones that have a window checked: picking one focuses
+  its window, or opens a new window attached to it (`--server`). The
+  menu also has New Window. The workspace entries (recents, worktrees)
+  come with M14.
 - **M13d. Distribution:** signing, hardened runtime, notarization, and
   updates. *Set up the signing pipeline during Phase A or B*, so
   entitlement problems turn up early.
 - **M13e. Accessibility:** the grid exposed as text to VoiceOver.
 
 **Exit test:** Neoplex is your default editor for a week.
+
+---
+
+## Phase F: workspaces (M14)
+
+### M14. Workspaces
+**Goal:** open a folder or git worktree as a workspace with its own
+long-lived nvim server, and get back to any of them from the Dock menu,
+the switcher or the CLI. Draft design: [workspaces.md](workspaces.md).
+
+**Scope**
+- Servers Neoplex starts listen on a stable socket derived from the
+  root directory (open-questions #16), so a workspace has one address.
+- Discovery also asks each server for its cwd, and labels it by folder,
+  repo and branch instead of socket name.
+- Recent workspaces are remembered (root, socket, frame) and can be
+  started again from the Dock menu or File › Open Recent.
+- Git worktrees of a repo are listed as workspaces; New Worktree… runs
+  `git worktree add` and opens it (open-questions #17).
+- Opening a workspace that already has a window focuses it.
+- `neoplex <dir>` opens or focuses the workspace for that directory.
+- What closing a window and quitting do to servers (open-questions #18).
+
+**Exit test:** two worktrees of the same repo open side by side in two
+windows, each with its own server and branch. Quit Neoplex, reopen one
+from the Dock menu: same server, same buffers, same window frame. A
+terminal `nvim --server <socket> --remote-ui` attaches to the same
+workspace.
+

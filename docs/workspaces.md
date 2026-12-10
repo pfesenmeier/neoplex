@@ -60,6 +60,10 @@ open-questions #14, without a server of our own.
   (`:connect`), as today.
 - **File › Open Recent** and the Dock's own recent items: the recents
   list.
+- **Server sidebar** (concept): every server in a left sidebar, grouped
+  by repo, with agent and build activity. See
+  [design/sidebar.md](design/sidebar.md) and the
+  [mockups](https://claude.ai/artifact/LECjU4jqFy6L4Dz2xB6dYQ).
 - **CLI:** `neoplex <dir>` opens (or focuses) the workspace for that
   directory. `neoplex --server <socket>` keeps working as it does now.
 

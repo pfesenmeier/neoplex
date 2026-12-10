@@ -2,8 +2,11 @@
 
 Status: **concept for discussion.** It builds on the
 [workspaces draft](../workspaces.md) (M14) and the
-[Rex touch point](rex.md). Mockups:
-[sidebar canvas](https://claude.ai/artifact/LECjU4jqFy6L4Dz2xB6dYQ).
+[Rex touch point](rex.md).
+
+**Mockups:** [Neoplex server sidebar concept](https://claude.ai/artifact/LECjU4jqFy6L4Dz2xB6dYQ), a design canvas
+with three boards: the window with the sidebar (clickable), row anatomy
+and states, and where each field comes from.
 
 A left sidebar in each window lists every Neovim server Neoplex knows
 about, grouped by the repo its cwd belongs to, with the processes running

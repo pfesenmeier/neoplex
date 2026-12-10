@@ -59,7 +59,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         Preferences.optionAsMeta = value
     }
 
-    /// View › Renderer: saved, and applied to the window at once.
+    /// View › Renderer: saved, and applied to the window at once. The check
+    /// mark shows the backend in use, which is CoreText when Metal is unavailable.
     @objc private func setRenderer(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? String, let kind = RendererKind(rawValue: id) else { return }
         Preferences.renderer = kind
@@ -150,7 +151,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             return menuItem.state != .on
         }
         if menuItem.action == #selector(setRenderer(_:)) {
-            menuItem.state = menuItem.representedObject as? String == session?.rendererKind.rawValue ? .on : .off
+            menuItem.state = menuItem.representedObject as? String == session?.activeRendererKind.rawValue ? .on : .off
         }
         if menuItem.action == #selector(setOptionAsMeta(_:)) {
             menuItem.state = menuItem.representedObject as? String == Preferences.optionAsMeta.rawValue ? .on : .off

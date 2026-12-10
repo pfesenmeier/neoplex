@@ -46,8 +46,11 @@ final class Session: NSObject, NSWindowDelegate {
     /// The fonts the grid is drawn with, and the option values they came from.
     private var fonts: FontSet
     private var fontOptions = FontOptions(guifont: "", linespace: 0)
-    /// The backend asked for. The renderer in use is CoreText when Metal is unavailable.
-    private(set) var rendererKind: RendererKind
+    /// The backend asked for, which font changes make again. The one in use
+    /// is `activeRendererKind`: CoreText when Metal is unavailable.
+    private var rendererKind: RendererKind
+    /// The backend actually drawing the grid.
+    var activeRendererKind: RendererKind { gridView.renderer is MetalRenderer ? .metal : .coreText }
     /// What ⌘+, ⌘− and ⌘0 have sent, and the size ⌘0 goes back to.
     private var textSize = TextSize(defaultSize: Double(FontSet.defaultSize))
 
@@ -370,10 +373,12 @@ final class Session: NSObject, NSWindowDelegate {
 
     /// Switches the backend that draws the grid, keeping the fonts.
     func setRenderer(_ kind: RendererKind) {
-        guard kind != rendererKind else { return }
         rendererKind = kind
+        // Compared with the backend in use, not the one asked for: after Metal
+        // fell back to CoreText, picking CoreText only records the choice.
+        guard kind != activeRendererKind else { return }
         gridView.renderer = kind.make(fonts: fonts)
-        Log.info("renderer: \(gridView.renderer is MetalRenderer ? "Metal" : "CoreText")")
+        Log.info("renderer: \(activeRendererKind.title)")
     }
 
     /// ⌘+, ⌘− and ⌘0. These set `guifont` in nvim, which sends it back

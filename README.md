@@ -44,3 +44,4 @@ single run.
 - [Design touch point: Rex](docs/design/rex.md): the pane-chrome look we're aiming for
 - [Concept: server sidebar](docs/design/sidebar.md): servers grouped by repo, with agent and build activity ([mockups](https://claude.ai/artifact/LECjU4jqFy6L4Dz2xB6dYQ))
 - [Concept: program status over OSC](docs/design/osc-status.md): getting build and agent state from `:terminal` to Neoplex with stock Neovim
+- [Concept: working directory and version control info](docs/design/vcs-cwd.md): cwd, repo, worktree and branch for every server

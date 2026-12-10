@@ -211,20 +211,115 @@ the statusline of the upper window sits between them (or nothing, with
 Recommended: (b) for padding and (a) for horizontal gaps. Confirm against
 the app's measurements.
 
+## Measured from the app (2026-12-10)
+
+Captured from Rex for Mac on this machine with computer use. Screenshots
+are in [rex/](rex/). The values below are the **current** settings here.
+Rex has no "reset to defaults" button to tell them apart from defaults, but
+the install is fresh (one session, one tab), so most are likely defaults.
+Sizes are in points, read from 2x captures; expect ±1 pt.
+
+### Settings as found
+
+| Setting | Value |
+|---------|-------|
+| Color scheme | Dark (Auto, Light, Dark) |
+| Interface style | Glass (Classic, Glass) |
+| Tint with theme | On |
+| Toolbar layout / behavior | Below / Always show |
+| Pane style | Comfortable |
+| Pane header behavior | Always show |
+| Padding, "Minimum size" | 10 horizontal, 6 vertical |
+| Fill with program colors | Automatic |
+| Include pane header | On |
+| Highlight active pane edges | Off |
+| Inactive content / surface opacity | 70% / 70% |
+| Autobalance splits / Focus follows mouse | On / Off |
+| Animation style | Snappy (Snappy, Natural, Off) |
+| Developer Mode (transparency, blur, ...) | Off, so those settings are hidden |
+
+Padding is labelled **Minimum size**: the padding is at least this, and
+grows to absorb the leftover pixels when the pane isn't a whole number of
+cells. That is option (b) in "The layout constraint" above.
+
+### Window and panes (Glass, dark), 1146×738 window
+
+See [window-dark-glass.jpg](rex/window-dark-glass.jpg) and
+[gap-dark-glass-2x.jpg](rex/gap-dark-glass-2x.jpg).
+
+- **No titlebar.** The window is full-size content. The traffic lights sit
+  inside the **first pane's header**: buttons at x = 17, 40, 63 (16 pt
+  each, 23 pt apart), centered at y = 25, which is the header's center.
+- **Window frame:** an 8 pt margin around the panes on left, top and right.
+  In Glass dark it is a flat dark gray (#27282A here), lighter than the
+  terminal background.
+- **Gap between panes:** 8 pt, same as the frame margin.
+- **Pane card:** corner radius about 11 pt (10–12). Edge is a hairline
+  (1 px at 2x) darker than both card and frame (about #0C0D0F).
+- **Focused pane** draws the theme background (#171B1E) and a soft drop
+  shadow, about 10 pt, visible below it on the frame.
+- **Unfocused pane** surface is lighter (#1E1F21), the theme background at
+  70% surface opacity over the frame; its text is dimmer (70% content
+  opacity).
+- **Pane header:** 36 pt tall (card top 8, text area from y = 44). Shows a
+  `>_` icon and the title ("zsh ~") in the system font about 13 pt, at
+  x ≈ 100 (after the traffic lights) or x ≈ 12 in other panes. Buttons on
+  the right: Split Right, Split Down, Float Pane, Zoom Pane, Close Pane,
+  22 pt each, 24 pt apart, the last ending 7 pt from the card edge. The
+  header has the pane's background (Include pane header is on).
+- **Text inset:** 10 pt from the card's left edge, starting right under the
+  header.
+- **Toolbar (Below):** 46 pt from the bottom of the panes to the window
+  bottom, same frame color. Left: session picker (icon and name, 116×34).
+  Then tabs as pills, 32 pt tall, about 242 pt wide, radius = half the
+  height, fill a little lighter than the frame (#313234). Right: Activity,
+  Command Palette, New Tab icon buttons (36×32).
+
+### Classic versus Glass
+
+See [window-dark-classic.jpg](rex/window-dark-classic.jpg),
+[gap-dark-classic-2x.jpg](rex/gap-dark-classic-2x.jpg) and
+[window-light-glass.jpg](rex/window-light-glass.jpg).
+
+| | Glass | Classic |
+|---|---|---|
+| Frame | gray, lighter than the panes | the theme background, a little darker (#101417 vs #13171A) |
+| Pane edge | dark hairline, focused pane has a shadow | light hairline (about white at 12%), no shadow |
+| Unfocused surface | visibly lighter | nearly the same as focused |
+| Geometry | 8 pt margin and gap, ~11 pt radius | identical |
+
+Light Glass is the same layout: near-white frame, white cards, light gray
+toolbar pills. Neither style shows the desktop through the window with
+Developer Mode off, so "Glass" here is the look of the surfaces, not
+window transparency.
+
+### Not captured
+
+- **Specular highlights** and the transparency, blur, saturation and
+  brightness settings need Developer Mode, which wasn't turned on.
+- **Active pane edge highlight:** the switch didn't respond to a
+  background click, so its width and color aren't measured. It's pane
+  chrome (M9c) anyway.
+- **Animation timing** for split, close, focus and zoom. A split animates
+  (the new pane slides in from the right) and takes under a second;
+  nothing finer than that.
+- **Compact** pane style, header on hover, and the divider drag cursor and
+  hit area.
+- **Toolbar Above / Left / Right** and how it combines with the traffic
+  lights.
+- **Window corner radius:** looks like the system's; not measured.
+
 ## Still to capture from the app
 
-The docs don't give these. Put screenshots in `docs/design/rex/` and note
-measurements.
+What the section above left open. Put screenshots in `docs/design/rex/`.
 
-- [ ] Defaults for every setting above, especially Pane style, Padding X/Y,
-      inactive opacities, highlight color and opacity, toolbar layout,
-      animation style, interface style.
-- [ ] Pixel sizes: gap between panes (Comfortable and Compact), padding,
-      pane corner radius, highlight width.
-- [ ] Pane header: height, contents, font.
-- [ ] Titlebar: traffic-light placement, how it combines with the toolbar
-      when the toolbar is Above, Left or Hidden.
-- [ ] Glass versus Classic, side by side, light and dark.
-- [ ] Specular highlight: what it looks like on a pane edge.
+- [x] Defaults for every setting above (as found on a fresh install).
+- [x] Pixel sizes: gap, padding, pane corner radius. Highlight width is
+      still open.
+- [x] Pane header: height, contents, font.
+- [ ] Titlebar: traffic-light placement is captured (inside the first
+      pane's header, toolbar Below); Above, Left and Hidden aren't.
+- [x] Glass versus Classic, side by side, dark; light Glass.
+- [ ] Specular highlight (needs Developer Mode).
 - [ ] Animation timing for split, close, focus move, zoom.
 - [ ] Divider drag: hover cursor and hit area.

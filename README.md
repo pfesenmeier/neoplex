@@ -1,6 +1,6 @@
 # neoplex
 
-A native macOS client for Neovim (AppKit, CoreText, then Metal).
+A native macOS client for Neovim (AppKit, with a Metal renderer and CoreText as its reference).
 
 ## Build and run
 
@@ -8,15 +8,16 @@ Needs macOS 14+, Swift 6 and Neovim 0.13+.
 
 ```sh
 swift build
-.build/debug/Neoplex [--compare] [--record session.nvrec] [--log-events] [files...]
+.build/debug/Neoplex [--compare] [--record session.nvrec] [--log-events] [--renderer metal|coretext] [files...]
 .build/debug/neoplex-replay session.nvrec   # print the grid snapshot a recording ends with
 scripts/test.sh                             # run the tests
 scripts/bundle.sh                           # wrap the build in .build/Neoplex.app
+swift run -c release neoplex-bench          # time full-frame draws with both renderers
 open .build/Neoplex.app --args --allow-old-nvim
 ```
 
 The bundle (`dev.neoplex.Neoplex`) exists so UI automation can target the
-app; see [Testing](docs/testing.md#4-driving-the-gui).
+app; see [Testing](docs/testing.md#5-driving-the-gui).
 
 The window draws the grid (M2) and takes keyboard input, IME and the
 clipboard (M3), and resizes, draws nvim's cursor shapes and opens files
@@ -28,6 +29,9 @@ as Meta.
 `--compare` prints a `nvim --server … --remote-ui` command that attaches
 Neovim's own TUI to the same session, so you can drive it from a terminal.
 Against an older nvim, add `--allow-old-nvim`.
+The grid is drawn with Metal (M7). View › Renderer switches to CoreText,
+the reference it is compared against, and `--renderer` picks one for a
+single run.
 
 ## Planning
 

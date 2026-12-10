@@ -107,9 +107,8 @@ replay to their committed snapshots and match the screen text nvim
 reported while recording. First baseline (debug build, 80x24, full redraw
 per frame, nvim 0.12.7): p50 6.1ms, p95 11.3ms. This counts only CPU
 time inside `GridView.draw(_:)`, not layer upload or compositing, so it
-leaves out where Metal will differ most. Before M7, measure again from a
-release build, and measure Metal at the same point plus the full frame
-time. Checked by eye with the
+leaves out where Metal will differ most. Re-measured from a release
+build in M7 (`neoplex-bench`; see M7's status). Checked by eye with the
 author's own config and colorscheme; the three-colorscheme comparison
 against the terminal is still to do.
 
@@ -462,6 +461,60 @@ Metal. They probably do.
   latest flushed snapshot.
 - Choose the backend at runtime with a setting, and keep CoreText as the
   reference.
+
+**Status (2026-12-09, in progress):** built and the default backend; the
+pixel diff passes, the stress tests haven't been run by hand yet.
+`FrameBuilder` (`NeoplexRender/Frame.swift`) turns a snapshot into an
+ordered list of ops, and both backends paint that same list, so the
+choices about colors, the cursor and runs are made once. `MetalRenderer`
+draws every op as an instanced quad in one draw call, which keeps
+CoreText's drawing order. Glyphs, box characters and dotted, dashed and
+curly underlines are rasterized once with CoreGraphics into a
+`GlyphAtlas` at the display's scale, with the pen's position inside its
+pixel in quarters, so text lands where CoreText puts it. The shaders are
+compiled from source at startup (a few milliseconds), since the Command
+Line Tools have no offline Metal compiler. CoreGraphics thickens light text
+more than dark ("font smoothing", five steps chosen from the text color),
+which made colored text differ at first; `SmoothingLevels` finds the
+steps by drawing a probe glyph and the atlas draws each glyph at its
+color's step. That also follows the system setting when smoothing is off.
+The diff (`MetalRendererTests`, scenes plus the recordings at 1x and 2x)
+now shows a handful of differing pixels per frame at most.
+
+The app draws Metal into a CAMetalLayer subview on `NSView.displayLink`.
+The link is paused while nothing changes. A snapshot that arrives when
+it is idle draws at once, and later ones wait for the next refresh.
+During a live resize the frame is presented with the resize's Core
+Animation transaction. IME marked text moved to an overlay view, so it
+shows above either backend. View › Renderer (saved) and `--renderer`
+choose the backend, and CoreText is used when there is no Metal device.
+
+Release build (`neoplex-bench`, M-series Mac, a full redraw every frame
+while scrolling a line per frame):
+
+| Scene | CoreText CPU p50/p95 | Metal CPU p50/p95 | Metal GPU p50/p95 |
+|---|---|---|---|
+| 80x24, Menlo 15 | 0.70 / 0.74 ms | 0.49 / 0.81 ms | 0.18 / 0.31 ms |
+| 189x59, 2 splits | 4.52 / 4.64 ms | 2.80 / 4.37 ms | 0.65 / 1.90 ms |
+| 5K, 365x108, 4 splits | 15.7 / 16.0 ms | 3.81 / 4.13 ms | 1.75 / 2.20 ms |
+
+So M2's re-measured baseline (CoreText, release) already met the 4 ms
+target at 80x24 but missed it by 4x at 5K. Metal is around the target at
+5K (p95 just over), with the GPU working in parallel. Full-width scrolls
+reuse every row but one from the row cache. With vertical splits, scrolling
+one window changes part of every row, so every row is rebuilt; caching
+per window is the next step if that matters (M9 gives each window its
+own grid anyway). Two things the bench draws that real use doesn't: every
+frame is a full redraw, and nothing is skipped when a frame is unchanged.
+In the app (60 Hz display, 75x17 window, scrolling with `<C-e>`), a
+snapshot reached the screen in about 33 ms at p50 and 47 ms at p95.
+Drawing at once when the link is idle, and two drawables instead of
+three, brought that down from 46 ms. CoreText's latency hasn't been
+measured the same way, so there's no comparison yet.
+
+Still to check by hand: the stress tests below, a live resize, cursor
+blink, switching View › Renderer back and forth, IME marked text over
+Metal, and moving the window between a 1x and a 2x screen.
 
 **Exit test:** a pixel diff between CoreText and Metal frames of the same
 recorded sessions stays within tolerance. Stress tests: holding `j`,

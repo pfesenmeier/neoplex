@@ -21,8 +21,12 @@ public enum BoxShape: Equatable {
 public enum BoxDrawing {
     /// True for the characters this draws itself.
     public static func handles(_ text: String) -> Bool {
-        guard text.unicodeScalars.count == 1, let v = text.unicodeScalars.first?.value else { return false }
-        return (0x2500 ... 0x259F).contains(v) || (0xE0B0 ... 0xE0B4).contains(v) || v == 0xE0B6
+        // The range check first: it rules out almost every cell without
+        // counting the scalars, and this runs for every cell of every frame.
+        guard let v = text.unicodeScalars.first?.value,
+              (0x2500 ... 0x259F).contains(v) || (0xE0B0 ... 0xE0B4).contains(v) || v == 0xE0B6
+        else { return false }
+        return text.unicodeScalars.count == 1
     }
 
     /// The shapes for `text` in a cell of `cell` size. `thickness` is the
@@ -333,5 +337,34 @@ public enum BoxDrawing {
         if v == 0xE0B1 || v == 0xE0B3 { return [.stroke(path, width: t)] }
         path.closeSubpath()
         return [.fill(path)]
+    }
+}
+
+extension BoxDrawing {
+    /// Draws the shapes for `text` with the context's fill and stroke colors.
+    /// The context must already be in cell coordinates: (0, 0) at the cell's
+    /// top-left, y going down. Shapes are clipped to the cell.
+    static func draw(_ text: String, cell: CGSize, thickness: CGFloat, in context: CGContext) {
+        context.saveGState()
+        defer { context.restoreGState() }
+        context.setLineCap(.butt)
+        context.clip(to: CGRect(origin: .zero, size: cell))
+        for shape in shapes(for: text, cell: cell, thickness: thickness) {
+            switch shape {
+            case let .rect(r):
+                context.fill(r)
+            case let .fill(path):
+                context.addPath(path)
+                context.fillPath()
+            case let .stroke(path, width):
+                context.setLineWidth(width)
+                context.addPath(path)
+                context.strokePath()
+            case let .shade(r, alpha):
+                context.setAlpha(alpha)
+                context.fill(r)
+                context.setAlpha(1)
+            }
+        }
     }
 }

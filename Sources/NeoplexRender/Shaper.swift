@@ -5,6 +5,9 @@ import NeoplexCore
 
 /// Glyphs to draw with one font, already placed on the grid.
 public struct GlyphRun: @unchecked Sendable {
+    /// Unique to each run the shaper makes. The shaper hands out the same
+    /// run again for the same cells, so a backend can cache work per run.
+    public let id = GlyphRun.nextID()
     public let font: CTFont
     public var glyphs: [CGGlyph] = []
     /// Relative to `origin`: x in points, y up from the baseline.
@@ -17,6 +20,15 @@ public struct GlyphRun: @unchecked Sendable {
     public var scale: CGFloat = 1
     /// See `FontFace.emboldenWidth`.
     public let emboldenWidth: CGFloat
+
+    private nonisolated(unsafe) static var lastID = 0
+    private static let idLock = NSLock()
+    private static func nextID() -> Int {
+        idLock.withLock {
+            lastID += 1
+            return lastID
+        }
+    }
 }
 
 /// Turns runs of cells into positioned glyph runs with CoreText.

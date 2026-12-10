@@ -4,8 +4,9 @@ import NeoplexCore
 
 /// Draws a frozen model snapshot.
 ///
-/// CoreText is the first backend. The Metal backend (M7) implements the
-/// same protocol, so the view hosting it doesn't change.
+/// CoreText is the reference backend. Metal (M7) draws the same frames on
+/// the GPU; it can also draw into a CGContext, through an offscreen texture,
+/// which is how the two are compared.
 public protocol Renderer: AnyObject {
     /// The size of one grid cell in points. The grid decides positions;
     /// the renderer only scales them by this.
@@ -61,5 +62,26 @@ extension CGColor {
             green: CGFloat((color >> 8) & 0xFF) / 255,
             blue: CGFloat(color & 0xFF) / 255,
             alpha: 1)
+    }
+}
+
+/// Which backend draws the grid.
+public enum RendererKind: String, CaseIterable, Sendable {
+    case metal
+    case coreText = "coretext"
+
+    public var title: String {
+        switch self {
+        case .metal: "Metal"
+        case .coreText: "CoreText"
+        }
+    }
+
+    /// A renderer of this kind, or a CoreText one when Metal is unavailable.
+    public func make(fonts: FontSet) -> Renderer {
+        switch self {
+        case .metal: MetalRenderer(fonts: fonts) ?? CoreTextRenderer(fonts: fonts)
+        case .coreText: CoreTextRenderer(fonts: fonts)
+        }
     }
 }

@@ -46,6 +46,8 @@ final class Session: NSObject, NSWindowDelegate {
     /// The fonts the grid is drawn with, and the option values they came from.
     private var fonts: FontSet
     private var fontOptions = FontOptions(guifont: "", linespace: 0)
+    /// The backend asked for. The renderer in use is CoreText when Metal is unavailable.
+    private(set) var rendererKind: RendererKind
     /// What ⌘+, ⌘− and ⌘0 have sent, and the size ⌘0 goes back to.
     private var textSize = TextSize(defaultSize: Double(FontSet.defaultSize))
 
@@ -55,7 +57,8 @@ final class Session: NSObject, NSWindowDelegate {
         self.onCleanExit = onCleanExit
 
         fonts = FontSet(guifont: GuiFont(entries: []))
-        gridView = GridView(renderer: CoreTextRenderer(fonts: fonts))
+        rendererKind = arguments.renderer ?? Preferences.renderer
+        gridView = GridView(renderer: rendererKind.make(fonts: fonts))
         let size = gridView.size(columns: Self.initialColumns, rows: Self.initialRows)
         gridView.frame = NSRect(origin: .zero, size: size)
         gridView.autoresizingMask = [.width, .height]
@@ -358,11 +361,19 @@ final class Session: NSObject, NSWindowDelegate {
             nvim?.current?.echoError("Neoplex: no installed font named \(names); using the default font")
         }
         Log.info("font \(CTFontCopyFullName(fonts.regular.font)) \(CTFontGetSize(fonts.regular.font))pt, cell \(fonts.cellSize)")
-        gridView.renderer = CoreTextRenderer(fonts: fonts)
+        gridView.renderer = rendererKind.make(fonts: fonts)
         window.contentResizeIncrements = fonts.cellSize
         window.contentMinSize = gridView.size(columns: Self.minimumColumns, rows: Self.minimumRows)
         let size = gridView.fittingGridSize
         resize(columns: size.columns, rows: size.rows)
+    }
+
+    /// Switches the backend that draws the grid, keeping the fonts.
+    func setRenderer(_ kind: RendererKind) {
+        guard kind != rendererKind else { return }
+        rendererKind = kind
+        gridView.renderer = kind.make(fonts: fonts)
+        Log.info("renderer: \(gridView.renderer is MetalRenderer ? "Metal" : "CoreText")")
     }
 
     /// ⌘+, ⌘− and ⌘0. These set `guifont` in nvim, which sends it back

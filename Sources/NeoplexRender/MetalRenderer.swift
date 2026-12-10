@@ -78,28 +78,36 @@ public final class MetalRenderer: Renderer {
     /// Draws into the layer's next drawable and presents it. `size` is the
     /// layer's size in points; the drawable must already be `size × scale`.
     ///
-    /// With `transaction` true the drawable is presented with the current
-    /// Core Animation transaction, which keeps it in step with a window
-    /// that is being resized.
+    /// When the layer has `presentsWithTransaction` set, the drawable is
+    /// presented with the current Core Animation transaction, which keeps it
+    /// in step with a window that is being resized.
     ///
     /// `presented` gets the time the frame reached the screen, on
     /// `CACurrentMediaTime`'s clock, called on a Metal thread.
     public func render(_ snapshot: Model, size: CGSize, scale: CGFloat, cursorVisible: Bool,
-                       to layer: CAMetalLayer, transaction: Bool = false,
+                       to layer: CAMetalLayer,
                        presented: (@Sendable (CFTimeInterval) -> Void)? = nil) {
         let start = DispatchTime.now().uptimeNanoseconds
         let frame = builder.frame(snapshot, size: size, cursorVisible: cursorVisible)
-        guard let instanceBuffer = prepare(frame, scale: scale) else { return }
-        let built = DispatchTime.now().uptimeNanoseconds
+        let framed = DispatchTime.now().uptimeNanoseconds
+        // Wait before `prepare`, which writes the instance buffer an earlier
+        // frame may still be reading.
         inFlight.wait()
+        let waited = DispatchTime.now().uptimeNanoseconds
+        guard let instanceBuffer = prepare(frame, scale: scale) else {
+            inFlight.signal()
+            return
+        }
+        let built = DispatchTime.now().uptimeNanoseconds
         guard let drawable = layer.nextDrawable(), let commands = gpu.queue.makeCommandBuffer() else {
             inFlight.signal()
             return
         }
         let gotDrawable = DispatchTime.now().uptimeNanoseconds
         defer {
-            lastCPUTime = Double(built - start + DispatchTime.now().uptimeNanoseconds - gotDrawable) / 1_000_000
-            lastWaitTime = Double(gotDrawable - built) / 1_000_000
+            let end = DispatchTime.now().uptimeNanoseconds
+            lastCPUTime = Double((framed - start) + (built - waited) + (end - gotDrawable)) / 1_000_000
+            lastWaitTime = Double((waited - framed) + (gotDrawable - built)) / 1_000_000
         }
         encode(frame, instanceBuffer: instanceBuffer, to: drawable.texture, commands: commands)
         let semaphore = inFlight
@@ -115,7 +123,7 @@ public final class MetalRenderer: Renderer {
                 if drawable.presentedTime > 0 { presented(drawable.presentedTime) }
             }
         }
-        if transaction {
+        if layer.presentsWithTransaction {
             commands.commit()
             commands.waitUntilScheduled()
             drawable.present()
@@ -133,11 +141,10 @@ public final class MetalRenderer: Renderer {
         descriptor.usage = [.renderTarget, .shaderRead]
         descriptor.storageMode = gpu.device.hasUnifiedMemory ? .shared : .managed
         let frame = builder.frame(snapshot, size: size, cursorVisible: cursorVisible)
-        guard let target = gpu.device.makeTexture(descriptor: descriptor),
-              let instanceBuffer = prepare(frame, scale: scale),
-              let commands = gpu.queue.makeCommandBuffer()
-        else { return nil }
+        guard let target = gpu.device.makeTexture(descriptor: descriptor) else { return nil }
         inFlight.wait()
+        defer { inFlight.signal() }
+        guard let instanceBuffer = prepare(frame, scale: scale), let commands = gpu.queue.makeCommandBuffer() else { return nil }
         encode(frame, instanceBuffer: instanceBuffer, to: target, commands: commands)
         if target.storageMode == .managed, let blit = commands.makeBlitCommandEncoder() {
             blit.synchronize(resource: target)
@@ -145,7 +152,6 @@ public final class MetalRenderer: Renderer {
         }
         commands.commit()
         commands.waitUntilCompleted()
-        inFlight.signal()
 
         var bytes = [UInt8](repeating: 0, count: width * height * 4)
         target.getBytes(&bytes, bytesPerRow: width * 4, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
@@ -168,19 +174,26 @@ public final class MetalRenderer: Renderer {
     }
 
     /// Fills the next instance buffer from the frame. When the atlas fills
-    /// up, starts a new one and tries once more.
+    /// up, starts a new one and tries again. Call only while holding a slot
+    /// in `inFlight`.
     private func prepare(_ frame: Frame, scale: CGFloat) -> MTLBuffer? {
         if atlas?.scale != scale {
-            atlas = GlyphAtlas(device: gpu.device, scale: scale)
+            atlas = GlyphAtlas(device: gpu.device, scale: scale, size: atlas?.size ?? GlyphAtlas.defaultSize)
             runCache.removeAll()
         }
         guard atlas != nil else { return nil }
         if runCache.count > Self.runCacheLimit { runCache.removeAll(keepingCapacity: true) }
-        if !buildInstances(frame) {
-            atlas = GlyphAtlas(device: gpu.device, scale: scale)
-            runCache.removeAll()
-            // A frame that doesn't fit an empty atlas draws what fits.
-            _ = buildInstances(frame)
+        if !buildInstances(frame), var size = atlas?.size {
+            // First an empty atlas of the same size, since the full one holds
+            // glyphs from earlier frames. If this frame alone doesn't fit, a
+            // bigger one, so the next frame doesn't start over again. A frame
+            // that doesn't fit the largest draws what fits.
+            while let fresh = GlyphAtlas(device: gpu.device, scale: scale, size: size) {
+                atlas = fresh
+                runCache.removeAll()
+                if buildInstances(frame) || size >= GlyphAtlas.maxSize { break }
+                size *= 2
+            }
         }
         let length = max(1, instances.count) * MemoryLayout<Instance>.stride
         bufferIndex = (bufferIndex + 1) % buffers.count

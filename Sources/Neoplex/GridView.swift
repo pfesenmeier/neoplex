@@ -133,7 +133,7 @@ final class GridView: NSView {
         // frames keep coming, the link paces them to one per refresh.
         if let displayLink, displayLink.isPaused {
             displayLink.isPaused = false
-            renderMetal(transaction: false)
+            renderMetal()
         } else {
             frameNeeded = true
         }
@@ -146,6 +146,7 @@ final class GridView: NSView {
             if metalView == nil {
                 let view = MetalGridView(device: metal.device)
                 view.frame = bounds
+                view.metalLayer.presentsWithTransaction = inLiveResize
                 addSubview(view, positioned: .below, relativeTo: markedTextView)
                 metalView = view
                 let link = displayLink(target: self, selector: #selector(displayLinkFired(_:)))
@@ -175,13 +176,13 @@ final class GridView: NSView {
             link.isPaused = true
             return
         }
-        renderMetal(transaction: false)
+        renderMetal()
     }
 
-    /// Draws the current snapshot with Metal now. With `transaction` the
-    /// frame appears in the same Core Animation transaction as a window
-    /// resize, so the two stay in step.
-    private func renderMetal(transaction: Bool) {
+    /// Draws the current snapshot with Metal now. During a live resize the
+    /// frame appears in the same Core Animation transaction as the window's
+    /// new size, so the two stay in step.
+    private func renderMetal() {
         guard let metalView, let metal = renderer as? MetalRenderer, let snapshot else { return }
         frameNeeded = false
         metalView.updateDrawableSize()
@@ -195,7 +196,7 @@ final class GridView: NSView {
         }
         snapshotTime = nil
         metal.render(snapshot, size: metalView.bounds.size, scale: metalView.scale, cursorVisible: cursorOn,
-                     to: metalView.metalLayer, transaction: transaction, presented: presented)
+                     to: metalView.metalLayer, presented: presented)
         frameStats.add(milliseconds: metal.lastCPUTime)
         waitStats.add(milliseconds: metal.lastWaitTime)
         if frameStats.count >= 300 { logFrameStats() }
@@ -236,7 +237,7 @@ final class GridView: NSView {
         // uncovers gets the background without waiting for nvim.
         if metalView != nil {
             metalView?.frame = bounds
-            renderMetal(transaction: inLiveResize)
+            renderMetal()
         } else {
             needsDisplay = true
         }
@@ -252,8 +253,18 @@ final class GridView: NSView {
         }
     }
 
+    // While the window is being resized, frames are presented with the Core
+    // Animation transaction that resizes it, so the grid never lags the
+    // window's edge. That blocks until the GPU has the frame, so it is off
+    // the rest of the time.
+    override func viewWillStartLiveResize() {
+        super.viewWillStartLiveResize()
+        metalView?.metalLayer.presentsWithTransaction = true
+    }
+
     override func viewDidEndLiveResize() {
         super.viewDidEndLiveResize()
+        metalView?.metalLayer.presentsWithTransaction = false
         sendResize()
     }
 

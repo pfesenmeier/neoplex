@@ -12,6 +12,7 @@ extension GridView {
     override var acceptsFirstResponder: Bool { true }
 
     override func keyDown(with event: NSEvent) {
+        hidePointerForTyping()
         // While composing, every key belongs to the input method.
         if hasMarkedText() { return interpret(event) }
         switch keyTranslator.translate(KeyPress(event)) {

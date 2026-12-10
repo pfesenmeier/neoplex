@@ -278,6 +278,49 @@ struct NvimIntegrationTests {
         _ = await firstExit(stream)
     }
 
+    /// The layout Lua reads splits the way `ScreenLayout.region` expects.
+    @Test func screenLayoutOfSplits() async throws {
+        let (client, stream) = try makeClient()
+        try await client.start()
+        client.command("vsplit | split")
+        let layout = await withCheckedContinuation { continuation in
+            client.screenLayout { continuation.resume(returning: $0) }
+        }
+        #expect(layout == MouseTests.splits)
+        client.terminate()
+        _ = await firstExit(stream)
+    }
+
+    /// Wheel events scroll 'mousescroll' lines each, and dragging a
+    /// separator resizes the windows beside it.
+    @Test func wheelAndSeparatorDrag() async throws {
+        let (client, stream) = try makeClient()
+        try await client.start()
+        _ = try await client.rpc.request("nvim_exec_lua", ["vim.fn.setline(1, vim.fn.range(1, 200))", []])
+        for _ in 0 ..< 3 { client.inputMouse(MouseInput(button: .wheel, action: .down, row: 5, col: 5)) }
+        #expect(try await poll(client, "return vim.fn.line('w0')") { $0.intValue == 10 })
+
+        _ = try await client.rpc.request("nvim_command", ["vsplit"])
+        client.inputMouse(MouseInput(button: .left, action: .press, row: 5, col: 40))
+        // nvim drops intermediate positions sent in a burst, so let each land.
+        try await Task.sleep(for: .milliseconds(50))
+        client.inputMouse(MouseInput(button: .left, action: .drag, row: 5, col: 30))
+        try await Task.sleep(for: .milliseconds(50))
+        client.inputMouse(MouseInput(button: .left, action: .release, row: 5, col: 30))
+        #expect(try await poll(client, "return vim.api.nvim_win_get_width(vim.fn.win_getid(1))") { $0.intValue == 30 })
+        client.terminate()
+        _ = await firstExit(stream)
+    }
+
+    /// Runs `lua` until `done` accepts its result, for up to two seconds.
+    private func poll(_ client: NvimClient, _ lua: String, until done: (MsgPackValue) -> Bool) async throws -> Bool {
+        for _ in 0 ..< 100 {
+            if done(try await client.rpc.request("nvim_exec_lua", [.string(lua), []])) { return true }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        return false
+    }
+
     private func channelID(_ client: NvimClient) async throws -> Int64 {
         try #require(try await client.rpc.request("nvim_get_api_info")[0]?.int64Value)
     }

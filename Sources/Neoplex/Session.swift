@@ -94,6 +94,8 @@ final class Session: NSObject, NSWindowDelegate {
         window.initialFirstResponder = gridView
         gridView.onInput = { [weak self] keys in self?.send(keys) }
         gridView.onResize = { [weak self] columns, rows in self?.resize(columns: columns, rows: rows) }
+        gridView.onMouse = { [weak self] event in self?.sendMouse(event) }
+        gridView.onLayoutNeeded = { [weak self] completion in self?.fetchScreenLayout(completion) }
     }
 
     func start() {
@@ -395,6 +397,18 @@ final class Session: NSObject, NSWindowDelegate {
     private func send(_ keys: String) {
         guard running, !showingError else { return }
         nvim?.current?.input(keys)
+    }
+
+    private func sendMouse(_ event: MouseInput) {
+        guard running, !showingError else { return }
+        nvim?.current?.inputMouse(event)
+    }
+
+    private func fetchScreenLayout(_ completion: @escaping @MainActor (ScreenLayout?) -> Void) {
+        guard running, !showingError, let client = nvim?.current else { return completion(nil) }
+        client.screenLayout { layout in
+            DispatchQueue.main.async { MainActor.assumeIsolated { completion(layout) } }
+        }
     }
 
     private func handleEnd(_ disconnect: NvimClient.Disconnect) {

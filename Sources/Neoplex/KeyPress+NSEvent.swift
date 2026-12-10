@@ -2,22 +2,28 @@ import AppKit
 import Carbon.HIToolbox
 import NeoplexCore
 
-extension KeyPress {
-    /// Describes a key-down event for `KeyTranslator`.
-    init(_ event: NSEvent) {
-        let flags = event.modifierFlags
-        var mods: Modifiers = []
-        if flags.contains(.shift) { mods.insert(.shift) }
-        if flags.contains(.control) { mods.insert(.control) }
-        if flags.contains(.command) { mods.insert(.command) }
+extension KeyPress.Modifiers {
+    /// The modifier keys held during an event.
+    init(_ flags: NSEvent.ModifierFlags) {
+        self = []
+        if flags.contains(.shift) { insert(.shift) }
+        if flags.contains(.control) { insert(.control) }
+        if flags.contains(.command) { insert(.command) }
         if flags.contains(.option) {
             // The device-dependent bits tell left and right Option apart.
             let raw = flags.rawValue
-            if raw & UInt(NX_DEVICELALTKEYMASK) != 0 { mods.insert(.leftOption) }
-            if raw & UInt(NX_DEVICERALTKEYMASK) != 0 { mods.insert(.rightOption) }
+            if raw & UInt(NX_DEVICELALTKEYMASK) != 0 { insert(.leftOption) }
+            if raw & UInt(NX_DEVICERALTKEYMASK) != 0 { insert(.rightOption) }
             // Synthetic events may carry neither bit; count them as left.
-            if mods.isDisjoint(with: .option) { mods.insert(.leftOption) }
+            if isDisjoint(with: .option) { insert(.leftOption) }
         }
+    }
+}
+
+extension KeyPress {
+    /// Describes a key-down event for `KeyTranslator`.
+    init(_ event: NSEvent) {
+        let mods = Modifiers(event.modifierFlags)
 
         let plain = event.characters(byApplyingModifiers: []) ?? ""
         let shifted = event.characters(byApplyingModifiers: .shift) ?? plain

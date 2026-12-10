@@ -28,6 +28,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         NSApp.mainMenu = makeMainMenu()
         session?.start()
         NSApp.activate()
+        // Reduce Motion turns every animation off while it is on.
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.session?.applyChrome() }
+        }
     }
 
     /// Files opened from Finder, the Dock or `open -a`.
@@ -65,6 +71,56 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         guard let id = sender.representedObject as? String, let kind = RendererKind(rawValue: id) else { return }
         Preferences.renderer = kind
         session?.setRenderer(kind)
+    }
+
+    // MARK: Window chrome (M8)
+
+    @objc private func setColorScheme(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String, let value = ColorScheme(rawValue: id) else { return }
+        Preferences.colorScheme = value
+        session?.applyChrome()
+    }
+
+    @objc private func setInterfaceStyle(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String, let value = ChromePalette.Style(rawValue: id) else { return }
+        Preferences.interfaceStyle = value
+        session?.applyChrome()
+    }
+
+    @objc private func toggleTintWithTheme(_ sender: NSMenuItem) {
+        Preferences.tintWithTheme.toggle()
+        session?.applyChrome()
+    }
+
+    @objc private func setAnimationStyle(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String, let value = AnimationStyle(rawValue: id) else { return }
+        Preferences.animationStyle = value
+        session?.applyChrome()
+    }
+
+    @objc private func setWindowOpacity(_ sender: NSMenuItem) {
+        guard let value = sender.representedObject as? Double else { return }
+        Preferences.windowOpacity = value
+        session?.applyChrome()
+    }
+
+    @objc private func toggleWindowBlur(_ sender: NSMenuItem) {
+        Preferences.windowBlur.toggle()
+        session?.applyChrome()
+    }
+
+    /// The window opacities View › Transparency offers.
+    private static let opacities: [(String, Double)] = [("Opaque", 1), ("95%", 0.95), ("90%", 0.9), ("80%", 0.8), ("70%", 0.7)]
+
+    /// A submenu of choices, each calling `action` with its value.
+    private func choiceMenu(_ title: String, _ choices: [(String, Any)], action: Selector, in menu: NSMenu) {
+        let submenu = NSMenu()
+        for (name, value) in choices {
+            let item = submenu.addItem(withTitle: name, action: action, keyEquivalent: "")
+            item.representedObject = value
+            item.target = self
+        }
+        menu.addItem(withTitle: title, action: nil, keyEquivalent: "").submenu = submenu
     }
 
     // MARK: Text size
@@ -156,6 +212,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         if menuItem.action == #selector(setOptionAsMeta(_:)) {
             menuItem.state = menuItem.representedObject as? String == Preferences.optionAsMeta.rawValue ? .on : .off
         }
+        let value = menuItem.representedObject
+        switch menuItem.action {
+        case #selector(setColorScheme(_:)):
+            menuItem.state = value as? String == Preferences.colorScheme.rawValue ? .on : .off
+        case #selector(setInterfaceStyle(_:)):
+            menuItem.state = value as? String == Preferences.interfaceStyle.rawValue ? .on : .off
+        case #selector(toggleTintWithTheme(_:)):
+            menuItem.state = Preferences.tintWithTheme ? .on : .off
+        case #selector(setAnimationStyle(_:)):
+            menuItem.state = value as? String == Preferences.animationStyle.rawValue ? .on : .off
+            // The choice is kept, but Reduce Motion overrides it.
+            return !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        case #selector(setWindowOpacity(_:)):
+            menuItem.state = value as? Double == Preferences.windowOpacity ? .on : .off
+        case #selector(toggleWindowBlur(_:)):
+            menuItem.state = Preferences.windowBlur ? .on : .off
+            return Preferences.windowOpacity < 1
+        default:
+            break
+        }
         return true
     }
 
@@ -213,6 +289,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         }
         let rendererItem = viewMenu.addItem(withTitle: "Renderer", action: nil, keyEquivalent: "")
         rendererItem.submenu = rendererMenu
+        viewMenu.addItem(.separator())
+        choiceMenu("Appearance", ColorScheme.allCases.map { ($0.title, $0.rawValue) },
+                   action: #selector(setColorScheme(_:)), in: viewMenu)
+        choiceMenu("Interface Style", ChromePalette.Style.allCases.map { ($0.title, $0.rawValue) },
+                   action: #selector(setInterfaceStyle(_:)), in: viewMenu)
+        viewMenu.addItem(withTitle: "Tint with Colorscheme", action: #selector(toggleTintWithTheme(_:)), keyEquivalent: "").target = self
+        choiceMenu("Animation", AnimationStyle.allCases.map { ($0.title, $0.rawValue) },
+                   action: #selector(setAnimationStyle(_:)), in: viewMenu)
+        choiceMenu("Transparency", Self.opacities.map { ($0.0, $0.1) }, action: #selector(setWindowOpacity(_:)), in: viewMenu)
+        viewMenu.addItem(withTitle: "Blur Behind Window", action: #selector(toggleWindowBlur(_:)), keyEquivalent: "").target = self
         let viewItem = NSMenuItem()
         viewItem.submenu = viewMenu
 

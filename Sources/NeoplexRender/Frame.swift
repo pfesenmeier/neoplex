@@ -17,6 +17,8 @@ public struct Frame {
         case box(String, cell: CGRect, color: RGBColor)
         /// A dotted, dashed or curly underline from `x0` to `x1`.
         case pattern(Pattern, color: RGBColor)
+        /// Another op drawn at `alpha` opacity, for a cursor that fades or moves.
+        indirect case faded(Op, alpha: CGFloat)
     }
 
     /// An underline that isn't a plain rectangle.
@@ -37,7 +39,31 @@ public struct Frame {
     /// The area drawn, filled with `background` before any op.
     public var size: CGSize
     public var background: RGBColor
+    /// How opaque `background` is. Below 1 when the window is translucent;
+    /// cells with a color of their own stay opaque.
+    public var backgroundAlpha: CGFloat = 1
     public var ops: [Op] = []
+}
+
+/// How the cursor is drawn in one frame. The view sets it to move the
+/// cursor smoothly between cells and to fade it in and out as it blinks.
+public struct CursorDrawing: Equatable, Sendable {
+    /// 0 hides the cursor, 1 draws it in full.
+    public var opacity: CGFloat
+    /// Where its top-left is drawn, in cells from the grid's top-left, and
+    /// fractional while it moves. Nil draws it at nvim's cursor.
+    public var position: CGPoint?
+
+    public init(opacity: CGFloat = 1, position: CGPoint? = nil) {
+        self.opacity = opacity
+        self.position = position
+    }
+
+    public static let visible = CursorDrawing()
+    public static let hidden = CursorDrawing(opacity: 0)
+
+    /// True when the cursor is drawn as nvim would: in full, in its cell.
+    var isResting: Bool { opacity >= 1 && position == nil }
 }
 
 /// Turns a model snapshot into a `Frame`.
@@ -77,8 +103,9 @@ final class FrameBuilder {
         self.shaper = shaper
     }
 
-    func frame(_ snapshot: Model, size: CGSize, cursorVisible: Bool) -> Frame {
+    func frame(_ snapshot: Model, size: CGSize, cursor drawing: CursorDrawing, backgroundAlpha: CGFloat = 1) -> Frame {
         var frame = Frame(size: size, background: snapshot.defaultColors.background)
+        frame.backgroundAlpha = backgroundAlpha
         guard let grid = snapshot.grids[1] else { return frame }
         frame.ops.reserveCapacity(grid.height * 8)
         let style = snapshot.cursorStyle
@@ -93,10 +120,12 @@ final class FrameBuilder {
         // A cursor highlight with blend=100 hides the cursor, as in nvim's TUI.
         // Plugins use it to hide the cursor while a picker or popup is open.
         let blendedAway = style.attrID != 0 && snapshot.highlights[style.attrID]?.blend == 100
-        let showCursor = cursorVisible && !snapshot.busy && !blendedAway
+        let showCursor = drawing.opacity > 0 && !snapshot.busy && !blendedAway
         let cursor = showCursor ? cursorColumns(snapshot, grid) : (row: -1, cols: 0 ..< 0)
-        // A block cursor recolors whole cells; a bar or underline is drawn on top.
-        let blockCols = style.shape == .block ? cursor.cols : 0 ..< 0
+        // A block cursor recolors whole cells; a bar or underline is drawn on
+        // top. A cursor that is moving or fading is drawn on top too, as a
+        // translucent overlay, so the rows under it stay cached.
+        let blockCols = style.shape == .block && drawing.isResting ? cursor.cols : 0 ..< 0
 
         var rowOps: [RowOps] = []
         rowOps.reserveCapacity(grid.height)
@@ -132,10 +161,37 @@ final class FrameBuilder {
             let top = size.height - CGFloat(r) * cellSize.height
             for op in ops.text { frame.ops.append(op.moved(by: top)) }
         }
-        if style.shape != .block, !cursor.cols.isEmpty {
-            let top = size.height - CGFloat(cursor.row) * cellSize.height
+        if !cursor.cols.isEmpty, style.shape != .block || !drawing.isResting {
             let hlID = grid[cursor.row, cursor.cols.lowerBound].hlID
-            addBarCursor(style, cols: cursor.cols, top: top, color: palette.colors(hlID, cursor: true).background, to: &frame)
+            let colors = palette.colors(hlID, cursor: true)
+            var overlay = Frame(size: size, background: frame.background)
+            if let position = drawing.position {
+                // Moving: the cursor's shape at a point between cells. The text
+                // under it isn't redrawn, since it belongs to neither cell.
+                // Whole points, so its edges stay crisp in both backends.
+                let x = (position.x * cellSize.width).rounded()
+                let top = (size.height - position.y * cellSize.height).rounded()
+                let cols = 0 ..< cursor.cols.count
+                if style.shape == .block {
+                    overlay.ops.append(.fill(cellRect(cols, top: top).offsetBy(dx: x, dy: 0), colors.background))
+                } else {
+                    addBarCursor(style, cols: cols, top: top, color: colors.background, to: &overlay)
+                    overlay.ops = overlay.ops.map { $0.moved(dx: x) }
+                }
+            } else {
+                let top = size.height - CGFloat(cursor.row) * cellSize.height
+                if style.shape == .block {
+                    // Fading in place: the block, then the text under it in the
+                    // cursor's colors, both at the cursor's opacity.
+                    overlay.ops.append(.fill(cellRect(cursor.cols, top: top), colors.background))
+                    let attributes = palette.attributes(hlID)
+                    addGlyphs(grid.rows[cursor.row], cursor.cols, attributes: attributes, color: colors.foreground, top: top, to: &overlay)
+                } else {
+                    addBarCursor(style, cols: cursor.cols, top: top, color: colors.background, to: &overlay)
+                }
+            }
+            let alpha = min(1, drawing.opacity)
+            frame.ops += alpha < 1 ? overlay.ops.map { .faded($0, alpha: alpha) } : overlay.ops
         }
         return frame
     }
@@ -306,19 +362,26 @@ private struct Palette {
 
 extension Frame.Op {
     /// The op moved up by `dy` points.
-    func moved(by dy: CGFloat) -> Frame.Op {
+    func moved(by dy: CGFloat) -> Frame.Op { moved(dx: 0, dy: dy) }
+
+    /// The op moved right by `dx` and up by `dy` points.
+    func moved(dx: CGFloat, dy: CGFloat = 0) -> Frame.Op {
         switch self {
         case let .fill(rect, color):
-            return .fill(rect.offsetBy(dx: 0, dy: dy), color)
+            return .fill(rect.offsetBy(dx: dx, dy: dy), color)
         case let .glyphs(run, origin, color):
-            return .glyphs(run, origin: CGPoint(x: origin.x, y: origin.y + dy), color: color)
+            return .glyphs(run, origin: CGPoint(x: origin.x + dx, y: origin.y + dy), color: color)
         case let .box(text, cell, color):
-            return .box(text, cell: cell.offsetBy(dx: 0, dy: dy), color: color)
+            return .box(text, cell: cell.offsetBy(dx: dx, dy: dy), color: color)
         case let .pattern(pattern, color):
             var p = pattern
+            p.x0 += dx
+            p.x1 += dx
             p.y += dy
             p.bottom += dy
             return .pattern(p, color: color)
+        case let .faded(op, alpha):
+            return .faded(op.moved(dx: dx, dy: dy), alpha: alpha)
         }
     }
 }

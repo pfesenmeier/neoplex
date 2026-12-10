@@ -33,7 +33,7 @@ final class MetalGridView: NSView {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     override func makeBackingLayer() -> CALayer { metalLayer }
-    override var isOpaque: Bool { true }
+    override var isOpaque: Bool { metalLayer.isOpaque }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     /// Device pixels per point on the window's screen.

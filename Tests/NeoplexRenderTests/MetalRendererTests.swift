@@ -45,16 +45,18 @@ struct MetalRendererTests {
     }
 
     /// CoreText drawn at `scale`, as a Retina window would.
-    static func coreTextImage(_ model: Model, size: CGSize, scale: CGFloat, renderer: CoreTextRenderer = coreText) -> CGContext {
+    static func coreTextImage(_ model: Model, size: CGSize, scale: CGFloat, renderer: CoreTextRenderer = coreText,
+                              cursor: CursorDrawing = .visible) -> CGContext {
         let ctx = bitmap(width: Int(size.width * scale), height: Int(size.height * scale))
         ctx.scaleBy(x: scale, y: scale)
-        renderer.draw(model, in: ctx, size: size)
+        renderer.draw(model, in: ctx, size: size, cursor: cursor)
         return ctx
     }
 
     /// Metal's frame copied into a bitmap laid out like CoreText's.
-    static func metalImage(_ model: Model, size: CGSize, scale: CGFloat, renderer: MetalRenderer = metal) throws -> CGContext {
-        let image = try #require(renderer.image(model, size: size, scale: scale))
+    static func metalImage(_ model: Model, size: CGSize, scale: CGFloat, renderer: MetalRenderer = metal,
+                           cursor: CursorDrawing = .visible) throws -> CGContext {
+        let image = try #require(renderer.image(model, size: size, scale: scale, cursor: cursor))
         let ctx = bitmap(width: image.width, height: image.height)
         ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
         return ctx
@@ -101,10 +103,11 @@ struct MetalRendererTests {
 
     /// Fails when more than `allowed` of the pixels differ, and saves the images.
     static func expectSame(_ model: Model, size: CGSize, name: String, allowed: Double = 0.0001,
-                           coreText ct: CoreTextRenderer = coreText, metal mt: MetalRenderer = metal) throws {
+                           coreText ct: CoreTextRenderer = coreText, metal mt: MetalRenderer = metal,
+                           cursor: CursorDrawing = .visible) throws {
         for scale: CGFloat in [1, 2] {
-            let a = coreTextImage(model, size: size, scale: scale, renderer: ct)
-            let b = try metalImage(model, size: size, scale: scale, renderer: mt)
+            let a = coreTextImage(model, size: size, scale: scale, renderer: ct, cursor: cursor)
+            let b = try metalImage(model, size: size, scale: scale, renderer: mt, cursor: cursor)
             let (d, diff) = compare(a, b, name: name)
             let label = "\(name)@\(Int(scale))x"
             if d.fraction > allowed || ProcessInfo.processInfo.environment["NEOPLEX_SAVE_RENDERS"] != nil {
@@ -220,6 +223,26 @@ struct MetalRendererTests {
                 .modeChange(mode: "normal", index: 0),
             ])
             try Self.expectSame(m, size: Self.size(m), name: "cursor-\(name)")
+        }
+    }
+
+    /// A cursor fading out as it blinks, and one sliding between cells (M8).
+    @Test func animatedCursor() throws {
+        for (name, shape) in [("block", ModeInfo.CursorShape.block), ("vertical", .vertical)] {
+            var info = ModeInfo()
+            info.cursorShape = shape
+            info.cellPercentage = 25
+            let m = Self.model([
+                Self.line(0, "cursor here"),
+                Self.line(2, "and over here"),
+                .gridCursorGoto(grid: 1, row: 2, col: 5),
+                .modeInfoSet(cursorStyleEnabled: true, modes: [info]),
+                .modeChange(mode: "normal", index: 0),
+            ])
+            try Self.expectSame(m, size: Self.size(m), name: "cursor-fading-\(name)",
+                                cursor: CursorDrawing(opacity: 0.4))
+            try Self.expectSame(m, size: Self.size(m), name: "cursor-moving-\(name)",
+                                cursor: CursorDrawing(opacity: 1, position: CGPoint(x: 3.5, y: 1.25)))
         }
     }
 

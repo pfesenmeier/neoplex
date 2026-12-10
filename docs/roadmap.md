@@ -537,6 +537,37 @@ easing), and optional transparency, blur, saturation and brightness.
 One animation-style setting (Snappy, Natural, Off) for every animation,
 forced off when Reduce Motion is on.
 
+**Status (2026-12-10, in progress):** built, ahead of M9 by choice (open
+question 13). The Rex checklist was captured first: measurements and
+screenshots are in [design/rex.md](design/rex.md) ("Measured from the app").
+There is no titlebar: the window is one Rex-style card on a frame
+(`ChromeView`), 8 pt margin, 11 pt corners, a 36 pt header holding the
+traffic lights and the title, and at least 10 × 6 pt of padding around the
+grid that also takes up the leftover pixels past the last whole cell, so
+the window no longer resizes in whole cells. `ChromePalette` works out the
+colors from nvim's background: Glass has a frame a little lighter than a
+dark card, a dark hairline edge and a shadow; Classic a darker frame and a
+faint light edge. View menu: Appearance (Auto, Light, Dark), Interface
+Style, Tint with Colorscheme, Animation (Snappy, Natural, Off, forced off
+under Reduce Motion), Transparency (the frame, card and default background
+each cover their own part, so the window is equally see-through
+everywhere; text stays opaque) and Blur Behind Window. Saturation and
+brightness of the blur have no public API and are left out.
+
+`CursorAnimator` slides the cursor between cells with a cubic ease-out
+(80 ms Snappy, 150 ms Natural) and fades the blink (60 or 120 ms). A move
+of two columns or fewer along one row jumps, so typing never waits on an
+animation, and a move mid-slide starts from where the cursor is drawn. A
+moving or fading cursor is drawn as a translucent overlay (`Frame.Op.faded`),
+which both backends draw alike (`MetalRendererTests.animatedCursor`). The
+display link now also paces CoreText frames while the cursor animates.
+
+Side by side with Rex: `docs/design/m8-side-by-side.png`, on the local-only `screenshots` bookmark.
+Still to check by hand: a live resize, full screen and back (the traffic
+lights must return to the header), dragging the window by its header, the
+cursor animation while typing fast, a translucent window with blur on, and
+switching each View setting while nvim runs.
+
 **Exit test:** a side-by-side screenshot matches the mockup. The cursor
 animation never lags behind typing.
 

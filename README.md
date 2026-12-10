@@ -40,4 +40,5 @@ single run.
 - [Architecture](docs/architecture.md): packages, data flow, invariants
 - [Testing](docs/testing.md): record/replay, compare mode, unit tests
 - [Open questions](docs/open-questions.md): decisions the roadmap depends on
+- [Workspaces (draft)](docs/workspaces.md): servers, folders and worktrees, and the Dock menu
 - [Design touch point: Rex](docs/design/rex.md): the pane-chrome look we're aiming for

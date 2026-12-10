@@ -44,7 +44,7 @@ public struct FontSet: @unchecked Sendable {
     private let found: Int
 
     /// The size used when `guifont` gives none.
-    public static let defaultSize: CGFloat = 13
+    public static let defaultSize: CGFloat = 15
 
     /// The fonts `guifont` names, or the user's fixed-pitch font (Settings ›
     /// Fonts) when it names none that exist.

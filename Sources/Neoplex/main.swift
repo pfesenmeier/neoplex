@@ -8,9 +8,14 @@ do {
     exit(2)
 }
 
-// Without this AppKit also opens the file arguments as documents, so they
-// would reach `application(_:open:)` on top of being passed to nvim.
-UserDefaults.standard.register(defaults: ["NSTreatUnknownArgumentsAsOpen": "NO"])
+UserDefaults.standard.register(defaults: [
+    // Without this AppKit also opens the file arguments as documents, so they
+    // would reach `application(_:open:)` on top of being passed to nvim.
+    "NSTreatUnknownArgumentsAsOpen": "NO",
+    // Holding a letter key shows the accent picker instead of repeating the
+    // key. An editor needs the repeat (holding j to move down).
+    "ApplePressAndHoldEnabled": false,
+])
 
 let app = NSApplication.shared
 let delegate = AppDelegate(arguments: arguments)

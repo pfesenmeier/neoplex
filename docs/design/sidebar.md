@@ -76,7 +76,7 @@ in the sidebar), but uses only what a Neovim server can tell a client.
 | Ref | `git symbolic-ref --short HEAD`; jj bookmarks on `@`, else change id | refreshed on FSEvents, not a timer |
 | Window | Neoplex's own window ↔ socket map | no RPC |
 | Processes | `nvim_list_chans()`: `pty` + `buffer` = terminal, `argv` = program; `jobstart` jobs too | `vim.system()` and `:make` are invisible |
-| State | `TermClose` exit code, `b:term_title`, `TermRequest` (OSC sequences) | without neoplex.nvim (M12): running/exited only |
+| State | `TermClose` exit code, `b:term_title`, `TermRequest` (OSC sequences) | without neoplex.nvim (M12): running/exited only; see [OSC status](osc-status.md) |
 | Agent state | Claude Code hooks call `nvim --server "$NVIM" --remote-expr …` | explicit beats parsing; title parsing is the fallback |
 | Order | `v:useractive` | stable order inside a repo |
 | Stopped | Neoplex recents (M14) | — |

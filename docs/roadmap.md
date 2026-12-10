@@ -410,9 +410,33 @@ with `--compare`. ⌘+, ⌘− and ⌘0 change the text size and the grid follow
   modifiers. The grid id is 0 for now.
 - Trackpad and wheel: accumulate pixel deltas into whole-line `wheel`
   events, with momentum. Scrolling moves by lines; pixel-smooth
-  scrolling waits for M9b.
+  scrolling, including text that follows the fingers on a trackpad,
+  waits for M9b.
 - The pointer shape changes over separators and the statusline, where
   possible.
+
+**Status (2026-12-09, in progress):** code and tests written; the exit
+test hasn't been run by hand yet. Left, right, middle and the two side
+buttons send press, drag (only when the cell changes) and release through
+`nvim_input_mouse` on grid 0, with Ctrl, Alt, Cmd and Shift. nvim counts
+double and triple clicks itself, which honours 'mousetime', so the GUI
+sends no click count. Drags past the edge of the grid stay on the edge
+cell. `ScrollAccumulator` (`NeoplexCore/Input/Mouse.swift`) turns
+trackpad points into wheel events: one per 'mousescroll' lines of cell
+height, so the text keeps up with your fingers (in steps of 3 lines with
+the default `ver:3`; `set mousescroll=ver:1` for line by line). Momentum
+counts the same as the gesture. A gesture is locked to the axis it starts
+on, and a change of direction drops the leftover part of a line. Mouse
+wheel deltas are lines, one wheel event each. The pointer shape comes
+from `ScreenLayout`: a Lua call that reads `getwininfo()` for the current
+tabpage, fetched again only when the pointer moves after a redraw. It
+gives a text beam over buffer text, left-right arrows over vertical
+separators, up-down arrows over statuslines (including the global one)
+and horizontal separators, and an arrow over the tabline, winbars and the
+command line. Floats count as text. The same call reads 'mousescroll'.
+'mousemoveevent' sends `move` events, and 'mousehide' hides the pointer
+while typing. Integration tests against a real nvim check the layout of
+`:vsplit | split`, wheel scrolling and dragging a separator.
 
 **Exit test:** select text, drag split borders, click in the statusline
 and tabline, flick-scroll a long file. It should feel good, but it doesn't
@@ -485,6 +509,47 @@ floats, `:help` in a split, and messages that scroll.
 **Scope:** use `win_viewport` (with `scroll_delta`) to animate scrolling
 within each window's layer. Handle scrolls larger than the window and
 scrolls that land in the middle of an animation.
+
+**Approach**
+- **Trigger on `scroll_delta`, not `grid_scroll`.** `grid_scroll` also
+  fires for edits (`dd`, `o`), so it can't tell a scroll from moved text.
+  `win_viewport.scroll_delta` (Neovim 0.10+) is the number of lines the
+  view really scrolled. It is only sent with `ext_multigrid`, which is
+  why this comes after M9. *Source: `:help ui-multigrid`; Neovide added
+  `scroll_delta` to Neovim for this purpose.*
+- **Scrollback rows plus a pixel offset.** Each window keeps a buffer of
+  rows larger than itself. On a scroll, the old rows move into the
+  buffer, the content starts offset by `scroll_delta × cellHeight`, and
+  the offset animates to 0, so the rows leaving the view slide out
+  instead of disappearing. A scroll that arrives mid-animation adds its
+  delta to the current offset. *Source: Neovide's renderer, which keeps
+  a scrollback buffer for each window and animates it with a critically
+  damped spring.*
+- **Limit long jumps.** For `G`, `gg` or a jump of many screens, fill in
+  only the last stretch (about one screen) and animate that distance.
+  *Source: Neovide's `neovide_scroll_animation_far_lines` and
+  `neovide_scroll_animation_length` settings.*
+- **One easing, shared with M8.** Spring or ease-out curve, driven by
+  the display link from M7. It follows M8's animation-style setting
+  (Snappy, Natural, Off) and is off under Reduce Motion. *Source:
+  goneovim's `SmoothScroll` / `SmoothScrollDuration` and Neovide's
+  animation length setting.*
+- **Trackpad: text follows the fingers.** M6's `ScrollAccumulator` sends
+  whole wheel events and drops the leftover fraction of a line. Here,
+  draw that fraction as a pixel offset during the gesture and momentum
+  (`NSEvent.phase` / `momentumPhase`), and send a wheel event each time
+  the offset crosses a line. Neovim never sends the line just past the
+  visible edge, so one option is a grid one row taller than the pane
+  (`nvim_ui_try_resize_grid`) with the extra row clipped. That trick is
+  untested: check it against 'scrolloff'. *Source: `NSScrollView`
+  responsive scrolling as the feel to match; goneovim's trackpad pixel
+  scrolling.*
+- **Snap to the grid at rest.** When the offset reaches 0, draw only from
+  the grid, with no buffered rows left. A `--compare` pixel diff checks
+  this.
+- **Not the same thing:** Neovim's `'smoothscroll'` option scrolls wrapped
+  lines one screen line at a time, not pixel by pixel. Test with it on,
+  since it changes what `scroll_delta` reports for wrapped lines.
 
 **Exit test:** flick-scroll and `<C-d>` animate smoothly. When the
 animation ends, the result matches the grid exactly.

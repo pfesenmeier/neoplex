@@ -35,6 +35,27 @@ final class GridView: NSView {
     /// The key event being passed through `interpretKeyEvents`.
     var interpretingEvent: NSEvent?
     var cursorPosition: Model.Cursor { snapshot?.cursor ?? Model.Cursor(grid: 1, row: 0, col: 0) }
+    /// The newest snapshot, for the mouse code.
+    var currentSnapshot: Model? { snapshot }
+    /// Counts snapshots shown, so the mouse code knows when its layout may be stale.
+    private(set) var presentCount = 0
+
+    // Mouse state, used by GridView+Mouse.swift.
+    /// Receives mouse events for `nvim_input_mouse`.
+    var onMouse: ((MouseInput) -> Void)?
+    /// Asks for nvim's window layout; the answer comes on the main thread.
+    var onLayoutNeeded: ((@escaping @MainActor (ScreenLayout?) -> Void) -> Void)?
+    var screenLayout: ScreenLayout?
+    /// The `presentCount` the layout was fetched at.
+    var screenLayoutCount = -1
+    var screenLayoutPending = false
+    /// The button held down, and the cell it last reported.
+    var mouseButton: MouseInput.Button?
+    var mouseCell: (row: Int, col: Int)?
+    /// The cell the pointer is over while no button is down.
+    var pointerCell: (row: Int, col: Int)?
+    var pointer = NSCursor.iBeam
+    var scrollAccumulator = ScrollAccumulator()
 
     init(renderer: Renderer) {
         self.renderer = renderer
@@ -63,6 +84,7 @@ final class GridView: NSView {
     func present(_ snapshot: Model) {
         let old = self.snapshot
         self.snapshot = snapshot
+        presentCount += 1
         // The blink starts over when the cursor moves or changes style, so it
         // is always visible right after typing.
         if old?.cursor != snapshot.cursor || old?.cursorStyle != snapshot.cursorStyle {

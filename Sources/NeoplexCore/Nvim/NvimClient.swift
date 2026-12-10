@@ -334,6 +334,30 @@ public final class NvimClient: @unchecked Sendable {
         rpc.request("nvim_input", [.string(keys)]) { _ in }
     }
 
+    /// Sends a mouse event with `nvim_input_mouse`, on grid 0 so nvim
+    /// finds the window itself. Never blocks.
+    public func inputMouse(_ event: MouseInput) {
+        rpc.request("nvim_input_mouse", [
+            .string(event.button.rawValue), .string(event.action.rawValue), .string(event.modifierString),
+            .int(0), .int(Int64(event.row)), .int(Int64(event.col)),
+        ]) { result in
+            if case let .failure(error) = result { Self.logFailure("nvim_input_mouse", error) }
+        }
+    }
+
+    /// Asks where nvim's windows are. `completion` runs on the receiving
+    /// thread, with nil if the request failed.
+    public func screenLayout(completion: @escaping @Sendable (ScreenLayout?) -> Void) {
+        rpc.request("nvim_exec_lua", [.string(ScreenLayout.lua), .array([])]) { result in
+            switch result {
+            case let .success(value): completion(ScreenLayout(value))
+            case let .failure(error):
+                Self.logFailure("reading the window layout", error)
+                completion(nil)
+            }
+        }
+    }
+
     /// Runs a command that acts on "the current UI" (`:connect`, `:detach`).
     /// nvim's current UI is the one that attached or gained focus last,
     /// which may be another client, so claim it first. The command is typed

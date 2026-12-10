@@ -14,6 +14,7 @@ public final class CoreTextRenderer: Renderer {
     public let shaper: Shaper
     public var cellSize: CGSize { fonts.cellSize }
     public var font: CTFont { fonts.regular.font }
+    public var backgroundAlpha: CGFloat = 1
     private let builder: FrameBuilder
 
     public init(fonts: FontSet) {
@@ -28,8 +29,8 @@ public final class CoreTextRenderer: Renderer {
         self.init(fonts: FontSet(name: name, size: size))
     }
 
-    public func draw(_ snapshot: Model, in context: CGContext, size: CGSize, cursorVisible: Bool) {
-        paint(builder.frame(snapshot, size: size, cursorVisible: cursorVisible), in: context)
+    public func draw(_ snapshot: Model, in context: CGContext, size: CGSize, cursor: CursorDrawing) {
+        paint(builder.frame(snapshot, size: size, cursor: cursor, backgroundAlpha: backgroundAlpha), in: context)
     }
 
     /// Draws a frame's ops in order.
@@ -37,31 +38,45 @@ public final class CoreTextRenderer: Renderer {
         context.saveGState()
         defer { context.restoreGState() }
         context.textMatrix = .identity
-        context.setFillColor(.rgb(frame.background))
-        context.fill(CGRect(origin: .zero, size: frame.size))
+        let area = CGRect(origin: .zero, size: frame.size)
+        if frame.backgroundAlpha < 1 {
+            // Replace what is there, so the translucent background isn't
+            // stacked on top of the last frame.
+            context.clear(area)
+            context.setFillColor(CGColor.rgb(frame.background).copy(alpha: frame.backgroundAlpha)!)
+        } else {
+            context.setFillColor(.rgb(frame.background))
+        }
+        context.fill(area)
+        for op in frame.ops { paint(op, in: context) }
+    }
 
-        for op in frame.ops {
-            switch op {
-            case let .fill(rect, color):
-                context.setFillColor(.rgb(color))
-                context.fill(rect)
-            case let .glyphs(run, origin, color):
-                drawRun(run, origin: origin, color: color, context: context)
-            case let .box(text, cell, color):
-                context.saveGState()
-                context.setFillColor(.rgb(color))
-                context.setStrokeColor(.rgb(color))
-                // Cell coordinates with y going down.
-                context.translateBy(x: cell.minX, y: cell.maxY)
-                context.scaleBy(x: 1, y: -1)
-                BoxDrawing.draw(text, cell: cell.size, thickness: fonts.lineThickness, in: context)
-                context.restoreGState()
-            case let .pattern(pattern, color):
-                context.saveGState()
-                context.setStrokeColor(.rgb(color))
-                pattern.stroke(in: context)
-                context.restoreGState()
-            }
+    private func paint(_ op: Frame.Op, in context: CGContext) {
+        switch op {
+        case let .fill(rect, color):
+            context.setFillColor(.rgb(color))
+            context.fill(rect)
+        case let .glyphs(run, origin, color):
+            drawRun(run, origin: origin, color: color, context: context)
+        case let .box(text, cell, color):
+            context.saveGState()
+            context.setFillColor(.rgb(color))
+            context.setStrokeColor(.rgb(color))
+            // Cell coordinates with y going down.
+            context.translateBy(x: cell.minX, y: cell.maxY)
+            context.scaleBy(x: 1, y: -1)
+            BoxDrawing.draw(text, cell: cell.size, thickness: fonts.lineThickness, in: context)
+            context.restoreGState()
+        case let .pattern(pattern, color):
+            context.saveGState()
+            context.setStrokeColor(.rgb(color))
+            pattern.stroke(in: context)
+            context.restoreGState()
+        case let .faded(op, alpha):
+            context.saveGState()
+            context.setAlpha(alpha)
+            paint(op, in: context)
+            context.restoreGState()
         }
     }
 

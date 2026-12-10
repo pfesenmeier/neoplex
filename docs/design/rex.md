@@ -214,7 +214,8 @@ the app's measurements.
 ## Measured from the app (2026-12-10)
 
 Captured from Rex for Mac on this machine with computer use. Screenshots
-are in [rex/](rex/). The values below are the **current** settings here.
+are in `docs/design/rex/` on the local-only `screenshots` bookmark (they show a username and host
+name, so they are never pushed). The values below are the **current** settings here.
 Rex has no "reset to defaults" button to tell them apart from defaults, but
 the install is fresh (one session, one tab), so most are likely defaults.
 Sizes are in points, read from 2x captures; expect ±1 pt.
@@ -244,8 +245,7 @@ cells. That is option (b) in "The layout constraint" above.
 
 ### Window and panes (Glass, dark), 1146×738 window
 
-See [window-dark-glass.jpg](rex/window-dark-glass.jpg) and
-[gap-dark-glass-2x.jpg](rex/gap-dark-glass-2x.jpg).
+Screenshots: `rex/window-dark-glass.jpg` and `rex/gap-dark-glass-2x.jpg`.
 
 - **No titlebar.** The window is full-size content. The traffic lights sit
   inside the **first pane's header**: buttons at x = 17, 40, 63 (16 pt
@@ -277,9 +277,8 @@ See [window-dark-glass.jpg](rex/window-dark-glass.jpg) and
 
 ### Classic versus Glass
 
-See [window-dark-classic.jpg](rex/window-dark-classic.jpg),
-[gap-dark-classic-2x.jpg](rex/gap-dark-classic-2x.jpg) and
-[window-light-glass.jpg](rex/window-light-glass.jpg).
+Screenshots: `rex/window-dark-classic.jpg`, `rex/gap-dark-classic-2x.jpg` and
+`rex/window-light-glass.jpg`.
 
 | | Glass | Classic |
 |---|---|---|
@@ -311,7 +310,8 @@ window transparency.
 
 ## Still to capture from the app
 
-What the section above left open. Put screenshots in `docs/design/rex/`.
+What the section above left open. Put screenshots in `docs/design/rex/`, on
+the local-only `screenshots` bookmark, not in a commit that gets pushed.
 
 - [x] Defaults for every setting above (as found on a fresh install).
 - [x] Pixel sizes: gap, padding, pane corner radius. Highlight width is

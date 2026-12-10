@@ -25,6 +25,10 @@ final class Session: NSObject, NSWindowDelegate {
     private let arguments: AppArguments
     private let window: NSWindow
     private let gridView: GridView
+    /// The frame, card and header around the grid (M8).
+    private let chrome: ChromeView
+    /// nvim's default background, which the chrome takes its colors from.
+    private var chromeBackground: NeoplexCore.RGBColor?
     private let statusLabel: NSTextField
     private var nvim: NvimSession?
     /// True from a successful attach until the session ends.
@@ -62,9 +66,9 @@ final class Session: NSObject, NSWindowDelegate {
         fonts = FontSet(guifont: GuiFont(entries: []))
         rendererKind = arguments.renderer ?? Preferences.renderer
         gridView = GridView(renderer: rendererKind.make(fonts: fonts))
-        let size = gridView.size(columns: Self.initialColumns, rows: Self.initialRows)
-        gridView.frame = NSRect(origin: .zero, size: size)
-        gridView.autoresizingMask = [.width, .height]
+        let gridSize = gridView.size(columns: Self.initialColumns, rows: Self.initialRows)
+        gridView.frame = NSRect(origin: .zero, size: gridSize)
+        let size = ChromeView.contentSize(forGrid: gridSize)
 
         // Shown over the grid while starting and after an error.
         statusLabel = NSTextField(wrappingLabelWithString: "Starting nvim…")
@@ -73,26 +77,33 @@ final class Session: NSObject, NSWindowDelegate {
         statusLabel.isSelectable = true
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        let content = NSView(frame: gridView.frame)
-        content.addSubview(gridView)
+        chrome = ChromeView(gridView: gridView)
+        chrome.frame = NSRect(origin: .zero, size: size)
+        let content = chrome
         content.addSubview(statusLabel)
         NSLayoutConstraint.activate([
             statusLabel.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 20),
             statusLabel.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20),
-            statusLabel.topAnchor.constraint(equalTo: content.topAnchor, constant: 20),
+            statusLabel.topAnchor.constraint(equalTo: content.topAnchor, constant: ChromeView.insets.top + 12),
         ])
 
+        // No titlebar: the content fills the window and the traffic lights
+        // sit in the chrome's header. The title still names the window in
+        // the Window menu and Mission Control.
         window = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false)
         window.title = "Neoplex"
+        chrome.title = "Neoplex"
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
         window.contentView = content
         window.isReleasedWhenClosed = false
-        // Drag in whole cells, so no sliver of background is left at the edges.
-        window.contentResizeIncrements = gridView.renderer.cellSize
-        window.contentMinSize = gridView.size(columns: Self.minimumColumns, rows: Self.minimumRows)
+        // Any width goes: the padding around the grid takes up what is left
+        // past the last whole cell, as in Rex.
+        window.contentMinSize = ChromeView.contentSize(forGrid: gridView.size(columns: Self.minimumColumns, rows: Self.minimumRows))
         if !window.setFrameUsingName(Self.frameName) { window.center() }
         window.setFrameAutosaveName(Self.frameName)
         super.init()
@@ -102,7 +113,34 @@ final class Session: NSObject, NSWindowDelegate {
         gridView.onResize = { [weak self] columns, rows in self?.resize(columns: columns, rows: rows) }
         gridView.onMouse = { [weak self] event in self?.sendMouse(event) }
         gridView.onLayoutNeeded = { [weak self] completion in self?.fetchScreenLayout(completion) }
+        chrome.onAppearanceChange = { [weak self] in self?.applyChrome() }
+        applyChrome()
     }
+
+    // MARK: Chrome
+
+    /// Applies the window settings: appearance, Glass or Classic, tint,
+    /// transparency and animation style. Called at start and whenever one
+    /// of them, nvim's background or the system appearance changes.
+    func applyChrome() {
+        window.appearance = Preferences.colorScheme.appearance
+        let dark = window.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let palette = ChromePalette(
+            background: chromeBackground ?? (dark ? 0x1E1E1E : 0xFFFFFF), darkAppearance: dark,
+            style: Preferences.interfaceStyle, tinted: Preferences.tintWithTheme)
+        let opacity = CGFloat(Preferences.windowOpacity)
+        let translucent = opacity < 1
+        window.isOpaque = !translucent
+        window.backgroundColor = translucent ? .clear : ChromeView.nsColor(palette.frame)
+        chrome.apply(palette, opacity: opacity, blur: Preferences.windowBlur)
+        gridView.backgroundAlpha = opacity
+        gridView.animationStyle = Preferences.effectiveAnimationStyle
+        if translucent { window.invalidateShadow() }
+    }
+
+    func windowDidResize(_ notification: Notification) { chrome.layoutChrome() }
+    func windowDidEnterFullScreen(_ notification: Notification) { chrome.layoutChrome() }
+    func windowDidExitFullScreen(_ notification: Notification) { chrome.layoutChrome() }
 
     func start() {
         window.makeKeyAndOrderFront(nil)
@@ -159,11 +197,13 @@ final class Session: NSObject, NSWindowDelegate {
 
     func windowDidBecomeKey(_ notification: Notification) {
         gridView.windowKeyChanged()
+        chrome.windowKeyChanged()
         nvim?.setFocus(true)
     }
 
     func windowDidResignKey(_ notification: Notification) {
         gridView.windowKeyChanged()
+        chrome.windowKeyChanged()
         nvim?.setFocus(false)
     }
 
@@ -334,7 +374,14 @@ final class Session: NSObject, NSWindowDelegate {
         applyFontOptions(snapshot)
         // nvim sends an empty title, for example when 'title' is turned off.
         let title = snapshot.title.isEmpty ? "Neoplex" : snapshot.title
-        if window.title != title { window.title = title }
+        if window.title != title {
+            window.title = title
+            chrome.title = title
+        }
+        if snapshot.defaultColors.background != chromeBackground {
+            chromeBackground = snapshot.defaultColors.background
+            applyChrome()
+        }
         gridView.present(snapshot)
     }
 
@@ -365,8 +412,7 @@ final class Session: NSObject, NSWindowDelegate {
         }
         Log.info("font \(CTFontCopyFullName(fonts.regular.font)) \(CTFontGetSize(fonts.regular.font))pt, cell \(fonts.cellSize)")
         gridView.renderer = rendererKind.make(fonts: fonts)
-        window.contentResizeIncrements = fonts.cellSize
-        window.contentMinSize = gridView.size(columns: Self.minimumColumns, rows: Self.minimumRows)
+        window.contentMinSize = ChromeView.contentSize(forGrid: gridView.size(columns: Self.minimumColumns, rows: Self.minimumRows))
         let size = gridView.fittingGridSize
         resize(columns: size.columns, rows: size.rows)
     }

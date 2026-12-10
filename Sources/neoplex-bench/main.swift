@@ -147,7 +147,7 @@ for (n, scene) in scenes.enumerated() where only == nil || only == n {
     layer.drawableSize = CGSize(width: scene.points.width * 2, height: scene.points.height * 2)
     var cpu = FrameStats()
     for i in 0 ..< frames + 20 {
-        metal.render(models[i], size: scene.points, scale: 2, cursorVisible: true, to: layer)
+        metal.render(models[i], size: scene.points, scale: 2, cursor: .visible, to: layer)
         if i >= 20 { cpu.add(milliseconds: metal.lastCPUTime) }
         if i == 19 { gpu.lock.withLock { gpu.stats.reset() } }
     }

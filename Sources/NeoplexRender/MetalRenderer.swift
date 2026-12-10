@@ -21,6 +21,7 @@ public final class MetalRenderer: Renderer {
     public var cellSize: CGSize { fonts.cellSize }
     public var font: CTFont { fonts.regular.font }
     public var device: MTLDevice { gpu.device }
+    public var backgroundAlpha: CGFloat = 1
 
     private let builder: FrameBuilder
     private let gpu: GPU
@@ -84,11 +85,11 @@ public final class MetalRenderer: Renderer {
     ///
     /// `presented` gets the time the frame reached the screen, on
     /// `CACurrentMediaTime`'s clock, called on a Metal thread.
-    public func render(_ snapshot: Model, size: CGSize, scale: CGFloat, cursorVisible: Bool,
+    public func render(_ snapshot: Model, size: CGSize, scale: CGFloat, cursor: CursorDrawing,
                        to layer: CAMetalLayer,
                        presented: (@Sendable (CFTimeInterval) -> Void)? = nil) {
         let start = DispatchTime.now().uptimeNanoseconds
-        let frame = builder.frame(snapshot, size: size, cursorVisible: cursorVisible)
+        let frame = builder.frame(snapshot, size: size, cursor: cursor, backgroundAlpha: backgroundAlpha)
         let framed = DispatchTime.now().uptimeNanoseconds
         // Wait before `prepare`, which writes the instance buffer an earlier
         // frame may still be reading.
@@ -135,12 +136,12 @@ public final class MetalRenderer: Renderer {
 
     /// Draws the frame offscreen at `scale` pixels per point and returns it
     /// as an image, for tests and image snapshots.
-    public func image(_ snapshot: Model, size: CGSize, scale: CGFloat, cursorVisible: Bool = true) -> CGImage? {
+    public func image(_ snapshot: Model, size: CGSize, scale: CGFloat, cursor: CursorDrawing = .visible) -> CGImage? {
         let width = Int((size.width * scale).rounded(.up)), height = Int((size.height * scale).rounded(.up))
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false)
         descriptor.usage = [.renderTarget, .shaderRead]
         descriptor.storageMode = gpu.device.hasUnifiedMemory ? .shared : .managed
-        let frame = builder.frame(snapshot, size: size, cursorVisible: cursorVisible)
+        let frame = builder.frame(snapshot, size: size, cursor: cursor, backgroundAlpha: backgroundAlpha)
         guard let target = gpu.device.makeTexture(descriptor: descriptor) else { return nil }
         inFlight.wait()
         defer { inFlight.signal() }
@@ -164,9 +165,9 @@ public final class MetalRenderer: Renderer {
 
     /// Draws through the GPU and copies the result into `context`, so the
     /// Metal backend can stand in wherever a CGContext is drawn into.
-    public func draw(_ snapshot: Model, in context: CGContext, size: CGSize, cursorVisible: Bool) {
+    public func draw(_ snapshot: Model, in context: CGContext, size: CGSize, cursor: CursorDrawing) {
         let scale = max(1, context.userSpaceToDeviceSpaceTransform.a.rounded())
-        guard let image = image(snapshot, size: size, scale: scale, cursorVisible: cursorVisible) else { return }
+        guard let image = image(snapshot, size: size, scale: scale, cursor: cursor) else { return }
         context.saveGState()
         context.interpolationQuality = .none
         context.draw(image, in: CGRect(origin: .zero, size: size))
@@ -216,8 +217,9 @@ public final class MetalRenderer: Renderer {
         pass.colorAttachments[0].texture = target
         pass.colorAttachments[0].loadAction = .clear
         pass.colorAttachments[0].storeAction = .store
-        let bg = Self.color(frame.background)
-        pass.colorAttachments[0].clearColor = MTLClearColor(red: Double(bg.x), green: Double(bg.y), blue: Double(bg.z), alpha: 1)
+        // Premultiplied, like everything else drawn into the target.
+        let bg = Self.color(frame.background) * Float(frame.backgroundAlpha)
+        pass.colorAttachments[0].clearColor = MTLClearColor(red: Double(bg.x), green: Double(bg.y), blue: Double(bg.z), alpha: Double(bg.w))
         guard let encoder = commands.makeRenderCommandEncoder(descriptor: pass), let atlas else { return }
         if !instances.isEmpty {
             encoder.setRenderPipelineState(gpu.pipeline)
@@ -268,10 +270,11 @@ public final class MetalRenderer: Renderer {
                 color: color, kind: entry.isColor ? Instance.colored : Instance.tinted))
         }
 
-        for op in frame.ops {
+        /// Adds one op's quads, at `alpha` opacity.
+        func addOp(_ op: Frame.Op, alpha: Float) {
             switch op {
             case let .fill(rect, color):
-                instances.append(Instance(rect: pixels(rect), color: Self.color(color), kind: Instance.solid))
+                instances.append(Instance(rect: pixels(rect), color: Self.color(color, alpha: alpha), kind: Instance.solid))
 
             case let .glyphs(run, origin, color):
                 let (ix, fx) = Self.quarters(origin.x * scale)
@@ -283,12 +286,12 @@ public final class MetalRenderer: Renderer {
                 } else {
                     guard let made = runQuads(run, color: color, fx: fx, fy: fy, atlas: atlas) else {
                         complete = false
-                        continue
+                        return
                     }
                     runCache[key] = made
                     quads = made
                 }
-                let c = Self.color(color)
+                let c = Self.color(color, alpha: alpha)
                 let penY = Int32((height * scale).rounded()) - Int32(iy)
                 for q in quads {
                     let e = q.entry
@@ -302,9 +305,9 @@ public final class MetalRenderer: Renderer {
                 let thickness = fonts.lineThickness
                 guard let entry = atlas.entry(.box(text), draw: {
                     Self.rasterBox(text, cell: cell.size, thickness: thickness, scale: scale)
-                }) else { complete = false; continue }
+                }) else { complete = false; return }
                 let r = pixels(cell)
-                add(entry, penX: Int(r.x), penY: Int(r.y), color: Self.color(color))
+                add(entry, penX: Int(r.x), penY: Int(r.y), color: Self.color(color, alpha: alpha))
 
             case let .pattern(pattern, color):
                 // Long underlines go in pieces a whole number of periods
@@ -329,11 +332,16 @@ public final class MetalRenderer: Renderer {
                         Self.rasterPattern(key, height: cellHeight, scale: scale)
                     }) else { complete = false; break }
                     let r = pixels(CGRect(x: x, y: pattern.bottom, width: width, height: cellHeight))
-                    add(entry, penX: Int(r.x), penY: Int(r.y), color: Self.color(color))
+                    add(entry, penX: Int(r.x), penY: Int(r.y), color: Self.color(color, alpha: alpha))
                     x += width
                 }
+
+            case let .faded(inner, opacity):
+                addOp(inner, alpha: alpha * Float(opacity))
             }
         }
+
+        for op in frame.ops { addOp(op, alpha: 1) }
         return complete
     }
 
@@ -376,8 +384,8 @@ public final class MetalRenderer: Renderer {
         return (Int(whole), UInt8(q))
     }
 
-    static func color(_ rgb: RGBColor) -> SIMD4<Float> {
-        SIMD4(Float((rgb >> 16) & 0xFF) / 255, Float((rgb >> 8) & 0xFF) / 255, Float(rgb & 0xFF) / 255, 1)
+    static func color(_ rgb: RGBColor, alpha: Float = 1) -> SIMD4<Float> {
+        SIMD4(Float((rgb >> 16) & 0xFF) / 255, Float((rgb >> 8) & 0xFF) / 255, Float(rgb & 0xFF) / 255, alpha)
     }
 
     // MARK: Rasterizing
@@ -524,14 +532,16 @@ private final class GPU: @unchecked Sendable {
         }
 
         fragment float4 gridFragment(Varyings in [[stage_in]], texture2d<float> atlas [[texture(0)]]) {
+            // Premultiplied output; color.a is the op's opacity, 1 unless faded.
+            float a = in.color.a;
             if (in.kind == 0) {
-                return float4(in.color.rgb, 1);
+                return float4(in.color.rgb * a, a);
             }
             float4 texel = atlas.read(uint2(in.uv));
             if (in.kind == 2) {
-                return texel;
+                return texel * a;
             }
-            return float4(in.color.rgb * texel.a, texel.a);
+            return float4(in.color.rgb * texel.a * a, texel.a * a);
         }
         """
 }

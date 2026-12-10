@@ -9,7 +9,9 @@ import QuartzCore
 /// display refresh, always from the newest snapshot; the ones in between
 /// are dropped. The CoreText backend draws in `draw(_:)`, which AppKit
 /// coalesces. The Metal backend draws into a `MetalGridView` on the view's
-/// display link, which runs only while there is something new to show.
+/// display link, which runs only while there is something new to show or
+/// the cursor is animating (M8); for CoreText the link only asks for draws
+/// while the cursor animates.
 @MainActor
 final class GridView: NSView {
     /// Replaced when `guifont` or `linespace` changes, or the backend does.
@@ -27,6 +29,7 @@ final class GridView: NSView {
 
     /// Set while the Metal backend is in use.
     private var metalView: MetalGridView?
+    /// Paces Metal frames, and any backend's frames while the cursor animates.
     private var displayLink: CADisplayLink?
     /// A Metal frame is due at the next display refresh.
     private var frameNeeded = false
@@ -46,6 +49,18 @@ final class GridView: NSView {
     /// False while a blinking cursor is in its off phase.
     private var cursorOn = true
     private var blinkTimer: Timer?
+    /// Slides the cursor between cells and fades its blink.
+    private var cursorAnimator = CursorAnimator(style: .off)
+    /// The app's animation style, already off when Reduce Motion is on.
+    var animationStyle: AnimationStyle {
+        get { cursorAnimator.style }
+        set {
+            cursorAnimator.style = newValue
+            requestFrame()
+        }
+    }
+    /// How the cursor is drawn right now.
+    private var cursorDrawing: CursorDrawing { cursorAnimator.drawing(at: CACurrentMediaTime()) }
     var keyTranslator: KeyTranslator { KeyTranslator(optionAsMeta: Preferences.optionAsMeta) }
     /// Text the input method is composing, drawn at the cursor.
     var markedText = NSAttributedString()
@@ -91,7 +106,18 @@ final class GridView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    override var isOpaque: Bool { true }
+    override var isOpaque: Bool { backgroundAlpha >= 1 }
+
+    /// How opaque nvim's default background is drawn, below 1 when the
+    /// window is translucent.
+    var backgroundAlpha: CGFloat = 1 {
+        didSet {
+            guard backgroundAlpha != oldValue else { return }
+            renderer.backgroundAlpha = backgroundAlpha
+            metalView?.metalLayer.isOpaque = backgroundAlpha >= 1
+            requestFrame()
+        }
+    }
 
     /// The view size that fits a grid exactly.
     func size(columns: Int, rows: Int) -> NSSize {
@@ -107,6 +133,7 @@ final class GridView: NSView {
         self.snapshot = snapshot
         presentCount += 1
         if snapshotTime == nil { snapshotTime = CACurrentMediaTime() }
+        cursorAnimator.move(to: snapshot.cursor, at: CACurrentMediaTime())
         // The blink starts over when the cursor moves or changes style, so it
         // is always visible right after typing.
         if old?.cursor != snapshot.cursor || old?.cursorStyle != snapshot.cursorStyle {
@@ -126,6 +153,7 @@ final class GridView: NSView {
     func requestFrame() {
         guard metalView != nil else {
             needsDisplay = true
+            keepAnimating()
             return
         }
         // With the link idle (nothing drawn for a refresh or more), draw now:
@@ -149,9 +177,6 @@ final class GridView: NSView {
                 view.metalLayer.presentsWithTransaction = inLiveResize
                 addSubview(view, positioned: .below, relativeTo: markedTextView)
                 metalView = view
-                let link = displayLink(target: self, selector: #selector(displayLinkFired(_:)))
-                link.add(to: .main, forMode: .common)
-                displayLink = link
             }
             metal.onGPUTime = { [weak self] ms in
                 DispatchQueue.main.async { MainActor.assumeIsolated { self?.gpuStats.add(milliseconds: ms) } }
@@ -160,10 +185,16 @@ final class GridView: NSView {
             logFrameStats()
             metalView.removeFromSuperview()
             self.metalView = nil
-            displayLink?.invalidate()
-            displayLink = nil
             frameNeeded = false
         }
+        if displayLink == nil {
+            let link = displayLink(target: self, selector: #selector(displayLinkFired(_:)))
+            link.isPaused = true
+            link.add(to: .main, forMode: .common)
+            displayLink = link
+        }
+        renderer.backgroundAlpha = backgroundAlpha
+        metalView?.metalLayer.isOpaque = backgroundAlpha >= 1
         markedTextView.frame = bounds
         markedTextView.needsDisplay = true
         needsDisplay = true
@@ -176,7 +207,21 @@ final class GridView: NSView {
             link.isPaused = true
             return
         }
-        renderMetal()
+        if metalView != nil {
+            renderMetal()
+        } else {
+            frameNeeded = false
+            needsDisplay = true
+            keepAnimating()
+        }
+    }
+
+    /// While the cursor is sliding or fading, asks for another frame at the
+    /// next refresh.
+    private func keepAnimating() {
+        guard cursorAnimator.isAnimating(at: CACurrentMediaTime()), let displayLink else { return }
+        frameNeeded = true
+        displayLink.isPaused = false
     }
 
     /// Draws the current snapshot with Metal now. During a live resize the
@@ -195,8 +240,9 @@ final class GridView: NSView {
             }
         }
         snapshotTime = nil
-        metal.render(snapshot, size: metalView.bounds.size, scale: metalView.scale, cursorVisible: cursorOn,
+        metal.render(snapshot, size: metalView.bounds.size, scale: metalView.scale, cursor: cursorDrawing,
                      to: metalView.metalLayer, presented: presented)
+        keepAnimating()
         frameStats.add(milliseconds: metal.lastCPUTime)
         waitStats.add(milliseconds: metal.lastWaitTime)
         if frameStats.count >= 300 { logFrameStats() }
@@ -205,6 +251,7 @@ final class GridView: NSView {
     private func restartBlink() {
         blinkTimer?.invalidate()
         blinkTimer = nil
+        cursorAnimator.show()
         if !cursorOn {
             cursorOn = true
             requestFrame()
@@ -225,6 +272,7 @@ final class GridView: NSView {
     private func blinkTick() {
         guard let blink = snapshot?.cursorStyle.blink else { return restartBlink() }
         cursorOn.toggle()
+        cursorAnimator.setVisible(cursorOn, at: CACurrentMediaTime())
         requestFrame()
         scheduleBlink(after: cursorOn ? blink.on : blink.off)
     }
@@ -283,7 +331,7 @@ final class GridView: NSView {
             return
         }
         let start = DispatchTime.now().uptimeNanoseconds
-        renderer.draw(snapshot, in: context, size: bounds.size, cursorVisible: cursorOn)
+        renderer.draw(snapshot, in: context, size: bounds.size, cursor: cursorDrawing)
         frameStats.add(milliseconds: Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000)
         if frameStats.count >= 300 { logFrameStats() }
     }

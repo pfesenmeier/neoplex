@@ -42,12 +42,18 @@ NeoplexRender    (macOS)
                  once with CoreGraphics at the display's scale (M7)
   SmoothingLevels  CoreGraphics' color-dependent font smoothing, probed
                  so atlas glyphs match CoreText's weight (M7)
+  CursorAnimator cursor slides between cells and blink fades, as a
+                 CursorDrawing each frame (M8); AnimationStyle lives here
+  ChromePalette  window chrome colors from nvim's background, Glass or
+                 Classic, tinted or not (M8)
 
 Neoplex.app      (AppKit)
   Session        one NvimSession and one Model per window
   GridView       hosts a renderer backend (input, IME and mouse from M3);
                  for Metal, a CAMetalLayer subview driven by the view's
                  display link, and an overlay for IME marked text
+  ChromeView     the window's content (M8): frame, card and header around
+                 the GridView, traffic lights moved into the header
   App            menus, settings, documents
 ```
 

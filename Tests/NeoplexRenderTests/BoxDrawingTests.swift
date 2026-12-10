@@ -97,6 +97,35 @@ struct BoxDrawingTests {
         #expect(bitmap.pixel(1, 1) == 0)
     }
 
+    @Test func roundedCornersAndDashesLineUpWithSolidLines() {
+        let w = Int(cell.width)
+        let bitmap = draw(["╭─┄"])
+        // Mostly lit, so the arc's faint antialiasing doesn't count.
+        func rows(_ x: Int) -> [Int] { (0 ..< bitmap.height).filter { bitmap.pixel(x, $0) >> 16 > 0x80 } }
+        let solid = rows(w + w / 2)
+        #expect(!solid.isEmpty)
+        #expect(rows(w - 1) == solid, "the rounded corner is off the ─ line")
+        #expect(rows(2 * w + w / 6) == solid, "the dash is off the ─ line")
+    }
+
+    @Test func singleLinesReachAcrossDoubleLinesUnlessATeeEndsThere() {
+        func litDown(_ bitmap: (pixel: (Int, Int) -> RGBColor, width: Int, height: Int), from top: Int) -> Bool {
+            (0 ..< bitmap.width).contains { x in (top ..< bitmap.height).allSatisfy { bitmap.pixel(x, $0) == 0xFFFFFF } }
+        }
+        // The top row of the double line's upper stroke, at the cell's right edge.
+        func upperStroke(_ bitmap: (pixel: (Int, Int) -> RGBColor, width: Int, height: Int)) -> Int {
+            (0 ..< bitmap.height).first { bitmap.pixel(bitmap.width - 1, $0) == 0xFFFFFF }!
+        }
+        // ╞ and ╪: the single line crosses both strokes from top to bottom.
+        for c in ["╞", "╪"] { #expect(litDown(draw([c]), from: 0), "\(c)") }
+        // ╒: the corner is closed, from the upper stroke down.
+        let corner = draw(["╒"])
+        #expect(litDown(corner, from: upperStroke(corner)), "╒")
+        // ╤: the single line hangs from the lower stroke; the gap above it stays open.
+        let tee = draw(["╤"])
+        #expect(!litDown(tee, from: upperStroke(tee)), "╤")
+    }
+
     @Test func blocksFillTheirPartOfTheCell() {
         let full = draw(["█"])
         #expect((0 ..< full.height).allSatisfy { y in (0 ..< full.width).allSatisfy { full.pixel($0, y) == 0xFFFFFF } })

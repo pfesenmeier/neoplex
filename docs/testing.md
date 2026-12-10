@@ -80,7 +80,9 @@ NEOPLEX_NVIM=~/.local/bin/nvim-nightly scripts/test.sh
 - Clipboard (`NvimIntegrationTests.clipboardGoesThroughTheGUI`): `"+`
   yanks and pastes through the provider's requests, keeping the register
   type.
-- `guifont` parsing and writing (`GuiFontTests`), and fonts
+- `guifont` parsing and writing (`GuiFontTests`), ⌘+ ⌘− ⌘0 telling their
+  own echoes from changes by the user, including echoes in frames that
+  were never drawn (`TextSizeTests`), and fonts
   (`FontTests`, macOS only): finding fonts by family, PostScript or full
   name without CoreText's silent substitution, fallbacks, nvim's default
   list, synthesized bold and italic (Monaco has neither), `linespace`, and

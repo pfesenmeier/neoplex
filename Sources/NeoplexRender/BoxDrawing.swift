@@ -42,6 +42,13 @@ public enum BoxDrawing {
 
     // MARK: Lines
 
+    /// The span of a line of width `w` centered on `c`, on whole points.
+    /// Every line shape goes through this, so they all line up.
+    static func span(_ c: CGFloat, _ w: CGFloat) -> (lo: CGFloat, hi: CGFloat) {
+        let lo = (c - w / 2).rounded(.down)
+        return (lo, lo + w)
+    }
+
     enum Weight: Character {
         case none = "0", light = "L", heavy = "H", double = "D"
     }
@@ -63,11 +70,7 @@ public enum BoxDrawing {
             // Double lines: two light strokes one stroke width apart.
             let d = t
 
-            /// The span of a line of width `w` centered on `c`, on whole points.
-            func span(_ c: CGFloat, _ w: CGFloat) -> (lo: CGFloat, hi: CGFloat) {
-                let lo = (c - w / 2).rounded(.down)
-                return (lo, lo + w)
-            }
+            let span = BoxDrawing.span
             func width(_ w: Weight) -> CGFloat { w == .heavy ? heavy : t }
 
             /// Where the vertical (or horizontal) lines through the center sit,
@@ -125,8 +128,12 @@ public enum BoxDrawing {
                         draw(lower, near: false)
                     }
                 } else {
-                    // A single line ends on the near stroke of a double line.
-                    draw(span(cy, width(w)), near: true)
+                    // A single line stops at the near stroke of a double line
+                    // only where that line runs past on both sides and nothing
+                    // continues across (╟). Otherwise it reaches the far stroke,
+                    // closing corners (╒) and crossing through (╪, ╞).
+                    let opposite = isRight ? left : right
+                    draw(span(cy, width(w)), near: up != .none && down != .none && opposite == .none)
                 }
             }
 
@@ -156,7 +163,8 @@ public enum BoxDrawing {
                         draw(second, near: false)
                     }
                 } else {
-                    draw(span(cx, width(w)), near: true)
+                    let opposite = isDown ? up : down
+                    draw(span(cx, width(w)), near: left != .none && right != .none && opposite == .none)
                 }
             }
             return out
@@ -215,10 +223,10 @@ public enum BoxDrawing {
             let start = (CGFloat(i) * slot + gap / 2).rounded()
             let end = (CGFloat(i + 1) * slot - gap / 2).rounded()
             if dash.horizontal {
-                let y = (cell.height / 2).rounded(.down) - (w / 2).rounded(.down)
+                let y = span((cell.height / 2).rounded(.down), w).lo
                 out.append(.rect(CGRect(x: start, y: y, width: end - start, height: w)))
             } else {
-                let x = (cell.width / 2).rounded(.down) - (w / 2).rounded(.down)
+                let x = span((cell.width / 2).rounded(.down), w).lo
                 out.append(.rect(CGRect(x: x, y: start, width: w, height: end - start)))
             }
         }
@@ -229,8 +237,8 @@ public enum BoxDrawing {
     /// lines as ─ and │ so they connect.
     static func roundedCorner(_ v: UInt32, cell: CGSize, t: CGFloat) -> BoxShape {
         // The center of a light line's span, as `Arms` places it.
-        let cx = (cell.width / 2).rounded(.down) - (t / 2).rounded(.down) + t / 2
-        let cy = (cell.height / 2).rounded(.down) - (t / 2).rounded(.down) + t / 2
+        let cx = span((cell.width / 2).rounded(.down), t).lo + t / 2
+        let cy = span((cell.height / 2).rounded(.down), t).lo + t / 2
         let r = min(cell.width, cell.height) / 2
         let path = CGMutablePath()
         let (fromX, toY): (CGFloat, CGFloat)

@@ -46,13 +46,8 @@ final class Session: NSObject, NSWindowDelegate {
     /// The fonts the grid is drawn with, and the option values they came from.
     private var fonts: FontSet
     private var fontOptions = FontOptions(guifont: "", linespace: 0)
-    /// `guifont` values ⌘+, ⌘− and ⌘0 sent that nvim hasn't echoed back
-    /// yet, oldest first. Their echoes aren't changes by the user, and a
-    /// quick second ⌘+ starts from the newest of them.
-    private var sentGuifonts: [String] = []
-    /// The size ⌘0 goes back to: the one in `guifont` before ⌘+ or ⌘−
-    /// changed it.
-    private var baseTextSize = Double(FontSet.defaultSize)
+    /// What ⌘+, ⌘− and ⌘0 have sent, and the size ⌘0 goes back to.
+    private var textSize = TextSize(defaultSize: Double(FontSet.defaultSize))
 
     /// - Parameter onCleanExit: called when nvim exits normally (`:q`).
     init(arguments: AppArguments, onCleanExit: @escaping () -> Void) {
@@ -351,14 +346,9 @@ final class Session: NSObject, NSWindowDelegate {
     private func applyFontOptions(_ snapshot: Model) {
         let options = FontOptions(guifont: snapshot.options["guifont"]?.stringValue ?? "", linespace: snapshot.linespace)
         guard options != fontOptions else { return }
+        if options.guifont != fontOptions.guifont { textSize.guifontChanged(to: options.guifont) }
         fontOptions = options
         let guifont = GuiFont(parsing: options.guifont)
-        if let i = sentGuifonts.firstIndex(of: options.guifont) {
-            sentGuifonts.removeFirst(i + 1)
-        } else {
-            baseTextSize = guifont.size ?? Double(FontSet.defaultSize)
-            sentGuifonts = []
-        }
 
         fonts = FontSet(guifont: guifont, linespace: options.linespace)
         if fonts.noneFound {
@@ -373,27 +363,12 @@ final class Session: NSObject, NSWindowDelegate {
         resize(columns: size.columns, rows: size.rows)
     }
 
-    enum TextSizeChange {
-        case bigger, smaller, reset
-    }
-
     /// ⌘+, ⌘− and ⌘0. These set `guifont` in nvim, which sends it back
     /// through `option_set`; the fonts change then, like any other change.
-    func changeTextSize(_ change: TextSizeChange) {
-        guard running, let client = nvim?.current else { return }
-        // Start from the font in use when guifont names none that exist.
-        var guifont = GuiFont(parsing: sentGuifonts.last ?? fontOptions.guifont)
-        if guifont.entries.isEmpty || (sentGuifonts.isEmpty && fonts.noneFound) { guifont = fonts.guifont }
-        let current = guifont.size ?? Double(FontSet.defaultSize)
-        let size: Double
-        switch change {
-        case .bigger: size = current.rounded(.down) + 1
-        case .smaller: size = max(6, current.rounded(.up) - 1)
-        case .reset: size = baseTextSize
-        }
-        guard size != current else { return }
-        let value = guifont.withSize(size).optionValue
-        sentGuifonts.append(value)
+    func changeTextSize(_ change: TextSize.Change) {
+        guard running, let client = nvim?.current,
+              let value = textSize.value(for: change, current: fontOptions.guifont, inUse: fonts.guifont, noneFound: fonts.noneFound)
+        else { return }
         client.setOption("guifont", .string(value))
     }
 

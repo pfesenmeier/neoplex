@@ -73,7 +73,7 @@ in the sidebar), but uses only what a Neovim server can tell a client.
 | cwd | `getcwd(-1, -1)` in the probe | global cwd decides the group; `:tcd` ignored |
 | Repo | `jj workspace root` / `.jj/repo`, else `git rev-parse --show-toplevel --git-common-dir`, run by Neoplex and cached | the common dir is the repo's identity; colocated repos count as jj |
 | Worktree label | `jj workspace list`, `git worktree list --porcelain` | "worker" is a configurable path/branch heuristic |
-| Ref | `git symbolic-ref --short HEAD`; jj bookmarks on `@`, else change id | refreshed on FSEvents, not a timer see [cwd and VCS](vcs-cwd.md) |
+| Ref | `git symbolic-ref --short HEAD`; jj bookmarks on `@`, else change id | refreshed on FSEvents, not a timer; see [cwd and VCS](vcs-cwd.md) |
 | Window | Neoplex's own window ↔ socket map | no RPC |
 | Processes | `nvim_list_chans()`: `pty` + `buffer` = terminal, `argv` = program; `jobstart` jobs too | `vim.system()` and `:make` are invisible |
 | State | `TermClose` exit code, `b:term_title`, `TermRequest` (OSC sequences) | without neoplex.nvim (M12): running/exited only; see [OSC status](osc-status.md) |

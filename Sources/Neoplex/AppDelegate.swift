@@ -58,6 +58,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         Preferences.optionAsMeta = value
     }
 
+    // MARK: Text size
+
+    @objc private func makeTextBigger(_ sender: Any?) { session?.changeTextSize(.bigger) }
+    @objc private func makeTextSmaller(_ sender: Any?) { session?.changeTextSize(.smaller) }
+    @objc private func makeTextActualSize(_ sender: Any?) { session?.changeTextSize(.reset) }
+
     // MARK: Server switcher
 
     /// ⇧⌘O: the server list as a popup over the window.
@@ -172,6 +178,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         let serverItem = NSMenuItem()
         serverItem.submenu = serverMenu
 
+        // Text size sets guifont in nvim (M5). ⌘= is a hidden twin of ⌘+,
+        // which on US keyboards is typed without Shift.
+        let viewMenu = NSMenu(title: "View")
+        for (title, key, action, hidden) in [
+            ("Bigger", "+", #selector(makeTextBigger(_:)), false),
+            ("Bigger", "=", #selector(makeTextBigger(_:)), true),
+            ("Smaller", "-", #selector(makeTextSmaller(_:)), false),
+            ("Actual Size", "0", #selector(makeTextActualSize(_:)), false),
+        ] {
+            let item = viewMenu.addItem(withTitle: title, action: action, keyEquivalent: key)
+            item.target = self
+            item.isHidden = hidden
+            item.allowsKeyEquivalentWhenHidden = hidden
+        }
+        let viewItem = NSMenuItem()
+        viewItem.submenu = viewMenu
+
         let windowMenu = NSMenu(title: "Window")
         windowMenu.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         windowMenu.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
@@ -180,6 +203,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
         let menu = NSMenu()
         menu.addItem(appItem)
+        menu.addItem(viewItem)
         menu.addItem(serverItem)
         menu.addItem(windowItem)
         NSApp.windowsMenu = windowMenu

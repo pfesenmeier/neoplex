@@ -63,8 +63,9 @@ public struct KeyTranslator: Sendable {
         self.optionAsMeta = optionAsMeta
     }
 
-    /// Cmd + one of these keys stays with the app: ⌘Q ⌘W ⌘N ⌘H ⌘M ⌘, ⌘`.
-    public static let appShortcutKeys: Set<String> = ["q", "w", "n", "h", "m", ",", "`"]
+    /// Cmd + one of these keys stays with the app: ⌘Q ⌘W ⌘N ⌘H ⌘M ⌘, ⌘`,
+    /// and the text size keys ⌘+ (⌘= on US keyboards), ⌘− and ⌘0.
+    public static let appShortcutKeys: Set<String> = ["q", "w", "n", "h", "m", ",", "`", "=", "+", "-", "0"]
     /// Cmd+Shift + one of these keys also stays with the app: ⇧⌘O opens the
     /// server switcher. Plain ⌘O still goes to nvim.
     public static let appShiftShortcutKeys: Set<String> = ["o"]

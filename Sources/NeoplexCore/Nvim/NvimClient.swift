@@ -358,6 +358,21 @@ public final class NvimClient: @unchecked Sendable {
         }
     }
 
+    /// Sets a global option, as `:set` would, so `OptionSet` autocommands
+    /// and the UI's `option_set` follow.
+    public func setOption(_ name: String, _ value: MsgPackValue) {
+        rpc.request("nvim_set_option_value", [.string(name), value, .map([])]) { result in
+            if case let .failure(error) = result { Self.logFailure("setting \(name)", error) }
+        }
+    }
+
+    /// Shows an error in nvim's message area and adds it to `:messages`.
+    public func echoError(_ message: String) {
+        rpc.request("nvim_echo", [.array([.array([.string(message), .string("ErrorMsg")])]), .bool(true), .map([])]) { result in
+            if case let .failure(error) = result { Self.logFailure("nvim_echo", error) }
+        }
+    }
+
     /// Asks nvim to resize the UI grid. nvim answers with `grid_resize`,
     /// possibly smaller if another UI attached to the same server is smaller.
     public func tryResize(columns: Int, rows: Int) {

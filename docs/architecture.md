@@ -25,8 +25,11 @@ NeoplexCore      (pure Swift, no AppKit; builds and tests on Linux)
 
 NeoplexRender    (macOS)
   Renderer       protocol: draw a frozen Model snapshot
-  CoreTextRenderer  first backend (M2); shaping is inline until M5
-  Shaper         cell runs → positioned glyph runs (CoreText, M5)
+  FontSet        guifont + linespace → four faces (real or synthesized),
+                 fallback cascade and cell metrics (M5)
+  Shaper         cell runs → positioned glyph runs (CoreText, M5), cached;
+                 the backend only draws the runs
+  CoreTextRenderer  first backend (M2)
   MetalBackend   (M7)
 
 Neoplex.app      (AppKit)

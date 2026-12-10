@@ -50,6 +50,11 @@ struct KeyTranslatorTests {
             #expect(t.translate(press(code, .command, key)) == .appShortcut, "⌘\(key)")
         }
         #expect(t.translate(press(0x04, [.command, .option], "h")) == .appShortcut)
+        // Text size: ⌘= and ⌘+ (Shift-= on US keyboards), ⌘- and ⌘0.
+        #expect(t.translate(press(0x18, .command, "=", "+")) == .appShortcut)
+        #expect(t.translate(press(0x18, [.command, .shift], "=", "+")) == .appShortcut)
+        #expect(t.translate(press(0x1B, .command, "-", "_")) == .appShortcut)
+        #expect(t.translate(press(0x1D, .command, "0", ")")) == .appShortcut)
         // ⇧⌘O opens the server switcher; plain ⌘O is nvim's.
         #expect(t.translate(press(0x1F, [.command, .shift], "o", "O")) == .appShortcut)
         #expect(t.translate(press(0x1F, .command, "o")) == .input("<D-o>"))

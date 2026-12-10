@@ -9,7 +9,10 @@ import NeoplexRender
 /// snapshot; the ones in between are dropped.
 @MainActor
 final class GridView: NSView {
-    let renderer: Renderer
+    /// Replaced when `guifont` or `linespace` changes.
+    var renderer: Renderer {
+        didSet { needsDisplay = true }
+    }
     private var snapshot: Model?
     /// Draw times since the last summary was logged.
     private var frameStats = FrameStats()

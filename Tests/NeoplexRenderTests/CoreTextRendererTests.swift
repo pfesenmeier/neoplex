@@ -309,4 +309,51 @@ struct CoreTextRendererTests {
             #expect(bitmap.pixels(row: 1, col: 0).allSatisfy { $0 == 0 }, "\(style) spilled into the next row")
         }
     }
+
+    @Test func emojiStaysInsideItsTwoCells() {
+        let bitmap = render(model([
+            .gridLine(grid: 1, row: 1, colStart: 2, cells: [GridLineCell(text: "😀"), GridLineCell(text: ""), GridLineCell(text: " ")], wrap: false),
+        ]))
+        #expect(bitmap.inked(row: 1, col: 2, background: 0) + bitmap.inked(row: 1, col: 3, background: 0) > 0)
+        #expect(bitmap.pixels(row: 1, col: 1).allSatisfy { $0 == 0 }, "spilled left")
+        #expect(bitmap.pixels(row: 1, col: 4).allSatisfy { $0 == 0 }, "spilled right")
+    }
+
+    @Test func descendersShowOverAColoredRowBelow() {
+        // With negative linespace the "g" reaches into row 1, whose background
+        // is drawn before any text, so the descender stays visible.
+        let tight = CoreTextRenderer(fonts: FontSet(name: "Menlo", size: 14, linespace: -6))
+        var red = HighlightAttributes()
+        red.background = 0xCC0000
+        let m = model([
+            .hlAttrDefine(id: 1, attributes: red),
+            .gridLine(grid: 1, row: 0, colStart: 0, cells: [GridLineCell(text: "g", repeatCount: 10)], wrap: false),
+            .gridLine(grid: 1, row: 1, colStart: 0, cells: [GridLineCell(text: " ", hlID: 1, repeatCount: 10)], wrap: false),
+        ])
+        let size = CGSize(width: tight.cellSize.width * 10, height: tight.cellSize.height * 3)
+        let ctx = CGContext(data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        tight.draw(m, in: ctx, size: size)
+        let bitmap = Bitmap(context: ctx, cell: tight.cellSize, height: ctx.height)
+        let row1 = bitmap.pixels(row: 1, col: 4)
+        #expect(row1.contains { $0 != 0xCC0000 }, "descender hidden under the next row")
+    }
+
+    @Test func syntheticBoldAddsInk() {
+        let monaco = CoreTextRenderer(fonts: FontSet(name: "Monaco", size: 14))
+        func ink(bold: Bool) -> Int {
+            var attrs = HighlightAttributes()
+            attrs.bold = bold
+            let m = model([
+                .hlAttrDefine(id: 4, attributes: attrs),
+                .gridLine(grid: 1, row: 0, colStart: 0, cells: [GridLineCell(text: "M", hlID: 4)], wrap: false),
+            ])
+            let size = CGSize(width: monaco.cellSize.width * 10, height: monaco.cellSize.height * 3)
+            let ctx = CGContext(data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0,
+                                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+            monaco.draw(m, in: ctx, size: size)
+            return Bitmap(context: ctx, cell: monaco.cellSize, height: ctx.height).pixels(row: 0, col: 0).filter { $0 != 0 }.count
+        }
+        #expect(ink(bold: true) > ink(bold: false))
+    }
 }

@@ -41,6 +41,9 @@ final class GridView: NSView {
         super.init(frame: .zero)
         wantsLayer = true
         layerContentsRedrawPolicy = .onSetNeedsDisplay
+        // Until the next draw, keep the old frame pinned top-left so a shrink
+        // crops it, as a terminal does, instead of squashing it to fit.
+        layerContentsPlacement = .topLeft
     }
 
     @available(*, unavailable)
@@ -105,6 +108,9 @@ final class GridView: NSView {
         let changed = newSize != frame.size
         super.setFrameSize(newSize)
         guard changed else { return }
+        // Redraw the current grid at the new size right away, so space a grow
+        // uncovers gets the background without waiting for nvim.
+        needsDisplay = true
         if inLiveResize {
             // Throttled rather than debounced, so the grid keeps up while dragging.
             guard !resizePending else { return }

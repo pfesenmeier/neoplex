@@ -43,12 +43,24 @@ final class Session: NSObject, NSWindowDelegate {
     /// Files opened from Finder before nvim was ready for them.
     private var pendingOpen: [String] = []
 
+    /// The fonts the grid is drawn with, and the option values they came from.
+    private var fonts: FontSet
+    private var fontOptions = FontOptions(guifont: "", linespace: 0)
+    /// `guifont` values ⌘+, ⌘− and ⌘0 sent that nvim hasn't echoed back
+    /// yet, oldest first. Their echoes aren't changes by the user, and a
+    /// quick second ⌘+ starts from the newest of them.
+    private var sentGuifonts: [String] = []
+    /// The size ⌘0 goes back to: the one in `guifont` before ⌘+ or ⌘−
+    /// changed it.
+    private var baseTextSize = Double(FontSet.defaultSize)
+
     /// - Parameter onCleanExit: called when nvim exits normally (`:q`).
     init(arguments: AppArguments, onCleanExit: @escaping () -> Void) {
         self.arguments = arguments
         self.onCleanExit = onCleanExit
 
-        gridView = GridView(renderer: CoreTextRenderer())
+        fonts = FontSet(guifont: GuiFont(entries: []))
+        gridView = GridView(renderer: CoreTextRenderer(fonts: fonts))
         let size = gridView.size(columns: Self.initialColumns, rows: Self.initialRows)
         gridView.frame = NSRect(origin: .zero, size: size)
         gridView.autoresizingMask = [.width, .height]
@@ -316,10 +328,73 @@ final class Session: NSObject, NSWindowDelegate {
     private func present(_ snapshot: Model) {
         guard !showingError else { return }
         statusLabel.isHidden = true
+        applyFontOptions(snapshot)
         // nvim sends an empty title, for example when 'title' is turned off.
         let title = snapshot.title.isEmpty ? "Neoplex" : snapshot.title
         if window.title != title { window.title = title }
         gridView.present(snapshot)
+    }
+
+    // MARK: Fonts
+
+    private struct FontOptions: Equatable {
+        var guifont: String
+        var linespace: Int
+    }
+
+    /// Rebuilds the fonts when nvim's `guifont` or `linespace` changed, then
+    /// asks nvim for the grid that fits the window at the new cell size.
+    ///
+    /// The window keeps its size; any sliver left past the last whole cell
+    /// shows the default background. Trimming the window to whole cells
+    /// instead would shrink it a little on every ⌘+ and ⌘−.
+    private func applyFontOptions(_ snapshot: Model) {
+        let options = FontOptions(guifont: snapshot.options["guifont"]?.stringValue ?? "", linespace: snapshot.linespace)
+        guard options != fontOptions else { return }
+        fontOptions = options
+        let guifont = GuiFont(parsing: options.guifont)
+        if let i = sentGuifonts.firstIndex(of: options.guifont) {
+            sentGuifonts.removeFirst(i + 1)
+        } else {
+            baseTextSize = guifont.size ?? Double(FontSet.defaultSize)
+            sentGuifonts = []
+        }
+
+        fonts = FontSet(guifont: guifont, linespace: options.linespace)
+        if fonts.noneFound {
+            let names = fonts.missing.map { "\"\($0)\"" }.joined(separator: ", ")
+            nvim?.current?.echoError("Neoplex: no installed font named \(names); using the default font")
+        }
+        Log.info("font \(CTFontCopyFullName(fonts.regular.font)) \(CTFontGetSize(fonts.regular.font))pt, cell \(fonts.cellSize)")
+        gridView.renderer = CoreTextRenderer(fonts: fonts)
+        window.contentResizeIncrements = fonts.cellSize
+        window.contentMinSize = gridView.size(columns: Self.minimumColumns, rows: Self.minimumRows)
+        let size = gridView.fittingGridSize
+        resize(columns: size.columns, rows: size.rows)
+    }
+
+    enum TextSizeChange {
+        case bigger, smaller, reset
+    }
+
+    /// ⌘+, ⌘− and ⌘0. These set `guifont` in nvim, which sends it back
+    /// through `option_set`; the fonts change then, like any other change.
+    func changeTextSize(_ change: TextSizeChange) {
+        guard running, let client = nvim?.current else { return }
+        // Start from the font in use when guifont names none that exist.
+        var guifont = GuiFont(parsing: sentGuifonts.last ?? fontOptions.guifont)
+        if guifont.entries.isEmpty || (sentGuifonts.isEmpty && fonts.noneFound) { guifont = fonts.guifont }
+        let current = guifont.size ?? Double(FontSet.defaultSize)
+        let size: Double
+        switch change {
+        case .bigger: size = current.rounded(.down) + 1
+        case .smaller: size = max(6, current.rounded(.up) - 1)
+        case .reset: size = baseTextSize
+        }
+        guard size != current else { return }
+        let value = guifont.withSize(size).optionValue
+        sentGuifonts.append(value)
+        client.setOption("guifont", .string(value))
     }
 
     private func handle(_ event: NvimSession.Event) {

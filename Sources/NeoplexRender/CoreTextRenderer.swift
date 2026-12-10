@@ -5,62 +5,29 @@ import NeoplexCore
 
 /// Draws the grid with plain CoreText, one row at a time.
 ///
-/// Correct before fast: every frame redraws the whole grid. Each glyph is
-/// placed at the x of the cell it belongs to, so a font's own advances never
-/// move a column. Ligatures are off until M5 shapes runs properly.
+/// Correct before fast: every frame redraws the whole grid. Text goes
+/// through the `Shaper`, which places each glyph in the cell it belongs to,
+/// so a font's own advances never move a column.
 public final class CoreTextRenderer: Renderer {
-    public let cellSize: CGSize
-    public var font: CTFont { regular }
+    public let fonts: FontSet
+    public let shaper: Shaper
+    public var cellSize: CGSize { fonts.cellSize }
+    public var font: CTFont { fonts.regular.font }
 
-    private let regular: CTFont
-    private let bold: CTFont
-    private let italic: CTFont
-    private let boldItalic: CTFont
-    /// Distance from the top of a cell down to the baseline.
-    private let baseline: CGFloat
-    /// Shifts each glyph so the font's own advance sits centered in the
-    /// rounded cell, instead of hanging over its right edge.
-    private let glyphInset: CGFloat
-    private let underlinePosition: CGFloat
-    private let lineThickness: CGFloat
-    private let strikePosition: CGFloat
+    private var baseline: CGFloat { fonts.baseline }
+    private var underlinePosition: CGFloat { fonts.underlinePosition }
+    private var lineThickness: CGFloat { fonts.lineThickness }
+    private var strikePosition: CGFloat { fonts.strikePosition }
 
-    /// - Parameter font: the regular face. Bold and italic faces come from
-    ///   the same family; when the family has none, the regular face is used.
-    public init(font: CTFont) {
-        regular = font
-        bold = CTFontCreateCopyWithSymbolicTraits(font, 0, nil, .traitBold, .traitBold) ?? font
-        italic = CTFontCreateCopyWithSymbolicTraits(font, 0, nil, .traitItalic, .traitItalic) ?? font
-        boldItalic = CTFontCreateCopyWithSymbolicTraits(font, 0, nil, [.traitBold, .traitItalic], [.traitBold, .traitItalic]) ?? bold
-
-        var glyph = CGGlyph(0)
-        var m: UniChar = 0x4D // "M"
-        CTFontGetGlyphsForCharacters(font, &m, &glyph, 1)
-        var advance = CGSize.zero
-        CTFontGetAdvancesForGlyphs(font, .horizontal, &glyph, &advance, 1)
-
-        let ascent = CTFontGetAscent(font)
-        let descent = CTFontGetDescent(font)
-        let leading = CTFontGetLeading(font)
-        let height = (ascent + descent + leading).rounded(.up)
-        // Whole points, so every cell edge falls on a pixel boundary at 1x and
-        // 2x alike. Otherwise backgrounds blend into a faint seam where two
-        // cells meet. Nearest, not up: rounding up opens visible gaps between
-        // letters (Menlo 14 goes from 8.43 to 9).
-        cellSize = CGSize(width: max(1, advance.width.rounded()), height: height)
-        glyphInset = (cellSize.width - advance.width) / 2
-        baseline = (ascent + (height - ascent - descent) / 2).rounded()
-        lineThickness = max(1, CTFontGetUnderlineThickness(font).rounded())
-        underlinePosition = CTFontGetUnderlinePosition(font)
-        strikePosition = CTFontGetXHeight(font) / 2
+    public init(fonts: FontSet) {
+        self.fonts = fonts
+        shaper = Shaper(fonts: fonts)
     }
 
-    /// The user's fixed-pitch font (Settings › Fonts), or `name` when given.
-    public convenience init(name: String? = nil, size: CGFloat = 13) {
-        let font = name.map { CTFontCreateWithName($0 as CFString, size, nil) }
-            ?? CTFontCreateUIFontForLanguage(.userFixedPitch, size, nil)
-            ?? CTFontCreateWithName("Menlo" as CFString, size, nil)
-        self.init(font: font)
+    /// One named font, or the user's fixed-pitch font (Settings › Fonts).
+    /// Bold and italic come from the same family, or are synthesized.
+    public convenience init(name: String? = nil, size: CGFloat = FontSet.defaultSize) {
+        self.init(fonts: FontSet(name: name, size: size))
     }
 
     public func draw(_ snapshot: Model, in context: CGContext, size: CGSize, cursorVisible: Bool) {
@@ -82,12 +49,15 @@ public final class CoreTextRenderer: Renderer {
         // A block cursor recolors whole cells; a bar or underline is drawn on top.
         let blockCols = style.shape == .block ? cursor.cols : 0 ..< 0
 
+        // Every background before any text, so a colored row below doesn't
+        // cut off the descenders of the row above.
         for r in 0 ..< grid.height {
             let top = size.height - CGFloat(r) * cellSize.height
-            let row = grid.rows[r]
-            let cursorCols = cursor.row == r ? blockCols : 0 ..< 0
-            drawBackgrounds(row, cursorCols: cursorCols, top: top, palette: &palette, context: context)
-            drawText(row, cursorCols: cursorCols, top: top, palette: &palette, context: context)
+            drawBackgrounds(grid.rows[r], cursorCols: cursor.row == r ? blockCols : 0 ..< 0, top: top, palette: &palette, context: context)
+        }
+        for r in 0 ..< grid.height {
+            let top = size.height - CGFloat(r) * cellSize.height
+            drawText(grid.rows[r], cursorCols: cursor.row == r ? blockCols : 0 ..< 0, top: top, palette: &palette, context: context)
         }
         if style.shape != .block, !cursor.cols.isEmpty {
             let top = size.height - CGFloat(cursor.row) * cellSize.height
@@ -156,52 +126,30 @@ public final class CoreTextRenderer: Renderer {
 
     private func drawGlyphs(_ row: [Cell], _ cols: Range<Int>, attributes: HighlightAttributes, color: RGBColor,
                             top: CGFloat, context: CGContext) {
-        // Build the run's string, remembering which column each UTF-16 unit came from.
-        var text = ""
-        var columnOfUnit: [Int] = []
-        var startOfColumn: [Int: Int] = [:]
-        for col in cols {
-            let t = row[col].text
-            guard !t.isEmpty, t != " " else { continue }
-            startOfColumn[col] = columnOfUnit.count
-            text += t
-            columnOfUnit.append(contentsOf: repeatElement(col, count: t.utf16.count))
-        }
-        guard !text.isEmpty else { return }
+        // Take in the second half of a wide character that ends the run, so the
+        // shaper knows the glyph has two cells.
+        var end = cols.upperBound
+        while end < row.count, row[end].text.isEmpty { end += 1 }
+        let runs = shaper.shape(row[cols.lowerBound ..< end].map(\.text), bold: attributes.bold, italic: attributes.italic)
+        guard !runs.isEmpty else { return }
 
-        let font = font(for: attributes)
-        let attributed = NSAttributedString(string: text, attributes: [
-            NSAttributedString.Key(kCTFontAttributeName as String): font,
-            NSAttributedString.Key(kCTLigatureAttributeName as String): 0,
-        ])
-        let line = CTLineCreateWithAttributedString(attributed)
-        // Where CoreText put the first glyph of each column, to measure
-        // combining marks and the like relative to their cell.
-        var lineXOfColumn: [Int: CGFloat] = [:]
-        for (col, unit) in startOfColumn {
-            lineXOfColumn[col] = CTLineGetOffsetForStringIndex(line, unit, nil)
-        }
-
+        let left = CGFloat(cols.lowerBound) * cellSize.width
         let baselineY = top - baseline
+        context.saveGState()
+        defer { context.restoreGState() }
         context.setFillColor(.rgb(color))
-        for case let run as CTRun in CTLineGetGlyphRuns(line) as NSArray {
-            let count = CTRunGetGlyphCount(run)
-            guard count > 0 else { continue }
-            var glyphs = [CGGlyph](repeating: 0, count: count)
-            var positions = [CGPoint](repeating: .zero, count: count)
-            var indices = [CFIndex](repeating: 0, count: count)
-            CTRunGetGlyphs(run, CFRange(), &glyphs)
-            CTRunGetPositions(run, CFRange(), &positions)
-            CTRunGetStringIndices(run, CFRange(), &indices)
-            for i in 0 ..< count {
-                let col = columnOfUnit[indices[i]]
-                let offset = positions[i].x - (lineXOfColumn[col] ?? positions[i].x)
-                positions[i] = CGPoint(x: CGFloat(col) * cellSize.width + glyphInset + offset, y: baselineY + positions[i].y)
+        context.setStrokeColor(.rgb(color))
+        for run in runs {
+            context.saveGState()
+            context.translateBy(x: left + run.origin.x, y: baselineY + run.origin.y)
+            if run.scale != 1 { context.scaleBy(x: run.scale, y: run.scale) }
+            if run.emboldenWidth > 0 {
+                // Fake bold: fill, then stroke the outline to thicken it.
+                context.setTextDrawingMode(.fillStroke)
+                context.setLineWidth(run.emboldenWidth / run.scale)
             }
-            // A run uses a fallback font when the main one lacks a glyph.
-            let runAttributes = CTRunGetAttributes(run) as NSDictionary
-            let runFont = runAttributes[kCTFontAttributeName as String].map { $0 as! CTFont } ?? font
-            CTFontDrawGlyphs(runFont, glyphs, positions, count, context)
+            CTFontDrawGlyphs(run.font, run.glyphs, run.positions, run.glyphs.count, context)
+            context.restoreGState()
         }
     }
 
@@ -268,15 +216,6 @@ public final class CoreTextRenderer: Renderer {
             y: top - cellSize.height,
             width: CGFloat(cols.count) * cellSize.width,
             height: cellSize.height)
-    }
-
-    private func font(for attributes: HighlightAttributes) -> CTFont {
-        switch (attributes.bold, attributes.italic) {
-        case (true, true): return boldItalic
-        case (true, false): return bold
-        case (false, true): return italic
-        case (false, false): return regular
-        }
     }
 }
 

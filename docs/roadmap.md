@@ -359,6 +359,37 @@ Also from plex.nvim's leaked test servers (2026-12-08, nvim 0.12.7 and
 - Layering: shaper → positioned glyph runs → renderer backend. M7 reuses
   the shaper unchanged.
 
+**Status (2026-12-09, in progress):** code and unit tests written; the
+exit test hasn't been run by eye yet. `GuiFont` (`NeoplexCore/Model`)
+parses and writes `guifont`: `_` or `\ ` for spaces, `\,` and `\:`
+escapes, `hN` with decimals, `b`/`i`, and other options kept so they
+survive a size change. `FontSet` (`NeoplexRender`) turns it and
+`linespace` into four faces and the cell metrics. The first font that
+exists is the main one, and the rest become its cascade list. "SF Mono"
+and the generic "monospace" mean the system monospaced font, since macOS
+doesn't list SF Mono by name. That matters because nvim 0.13's own macOS
+default is `SF Mono,Menlo,Monaco,Courier New,monospace`. An error is
+echoed in nvim only when no font in the list exists. A family without a
+bold or italic face gets a stroked bold and a slanted (about 12°)
+italic. `linespace` is split above and below the text. `Shaper` turns a
+run of cells into `GlyphRun`s (font, glyphs, positions, scale), cached
+per cell texts and face, so M7 can draw the same runs. Ligatures and
+contextual alternates are on, and spaces stay in the shaped string: the
+M2 renderer dropped them, which joined `- >` into an arrow in fonts like
+0xProto. A cell's glyphs that overflow the room they have (up to the next
+cell with glyphs of its own) by more than 15% of a cell are scaled down
+around that cell, never moved. All backgrounds are now drawn before any
+text, so a colored row doesn't cover the descenders above it. `Session`
+rebuilds the renderer when `guifont` or `linespace` changes and sends
+the grid size that fits the window. The window keeps its size: trimming
+it to whole cells shrank it a little on every ⌘+/⌘−. View › Bigger/Smaller/Actual Size (⌘+ or ⌘=, ⌘−, ⌘0) set
+`guifont` in nvim with `nvim_set_option_value`. ⌘0 goes back to the size
+`guifont` had before the last ⌘+/⌘−, that is, the size your config set.
+Checked over the socket: `:set guifont=Menlo:h16 linespace=4`, a missing
+first font with a fallback, and back to the config's 0xProto. Each one
+rebuilt the cell size and resized the grid. In the app, View › Bigger,
+Smaller and Actual Size, and the ⌘+ ⌘− ⌘0 keys, all worked by hand.
+
 **Exit test:** your own font with ligatures, a CJK file, an emoji-heavy
 Markdown file, and `:set guifont=…` changed at runtime. All of them line up
 with `--compare`. ⌘+, ⌘− and ⌘0 change the text size and the grid follows.

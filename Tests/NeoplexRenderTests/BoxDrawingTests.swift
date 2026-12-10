@@ -3,6 +3,8 @@ import Testing
 @testable import NeoplexCore
 @testable import NeoplexRender
 
+// Serialized: the shared renderer caches rows between frames and isn't thread-safe.
+@Suite(.serialized)
 struct BoxDrawingTests {
     /// Tall rows, as with a big linespace: the case font glyphs get wrong.
     nonisolated(unsafe) static let renderer = CoreTextRenderer(fonts: FontSet(name: "Menlo", size: 14, linespace: 8))

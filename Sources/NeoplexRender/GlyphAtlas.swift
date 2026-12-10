@@ -7,7 +7,8 @@ import Metal
 ///
 /// Entries are packed in shelves: rows of the texture filled left to
 /// right. Nothing is ever removed one by one. When the texture is full the
-/// renderer starts a new, empty atlas and draws the frame again.
+/// renderer starts a new, empty atlas and draws the frame again, in a
+/// bigger texture when one frame needs more room than the atlas has.
 ///
 /// Every entry is white with coverage in alpha (premultiplied), except
 /// color glyphs (emoji), which keep their own colors. The shader tints the
@@ -44,8 +45,11 @@ final class GlyphAtlas {
     private var shelfHeight = 0
     /// Room around each entry, so neighbors never bleed into each other.
     private static let gap = 1
+    static let defaultSize = 2048
+    /// 64 MB. Larger is more memory than a frame of text should ever need.
+    static let maxSize = 4096
 
-    init?(device: MTLDevice, scale: CGFloat, size: Int = 2048) {
+    init?(device: MTLDevice, scale: CGFloat, size: Int = defaultSize) {
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: size, height: size, mipmapped: false)
         descriptor.usage = .shaderRead
         descriptor.storageMode = device.hasUnifiedMemory ? .shared : .managed
@@ -61,9 +65,11 @@ final class GlyphAtlas {
     /// The entry for `key`, drawing it with `draw` the first time. `draw`
     /// returns the bitmap and where its top-left sits relative to the pen,
     /// or nil when there is nothing to draw. Returns nil when the atlas is full.
+    /// An entry too big for any atlas of this size is left out (drawn as empty),
+    /// so it can't make every frame start a new atlas.
     func entry(_ key: Key, draw: () -> Raster?) -> Entry? {
         if let hit = entries[key] { return hit }
-        guard let raster = draw() else {
+        guard let raster = draw(), raster.width + Self.gap <= size, raster.height + Self.gap <= size else {
             entries[key] = .empty
             return .empty
         }

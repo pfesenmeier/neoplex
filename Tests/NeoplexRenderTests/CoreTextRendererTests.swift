@@ -4,10 +4,11 @@ import Testing
 @testable import NeoplexRender
 
 /// Draws snapshots into a bitmap and checks pixels, cell by cell.
+// Serialized: the shared renderer caches rows between frames and isn't thread-safe.
+@Suite(.serialized)
 struct CoreTextRendererTests {
     /// One renderer for the whole suite: creating fonts asks macOS's font
     /// server, and many parallel requests can stall it.
-    /// Safe to share: the renderer holds only immutable fonts and metrics.
     nonisolated(unsafe) static let shared = CoreTextRenderer(name: "Menlo", size: 14)
     var renderer: CoreTextRenderer { Self.shared }
 

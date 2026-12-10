@@ -53,7 +53,8 @@ extension GridView {
     func setMarked(_ text: NSAttributedString, selection: NSRange) {
         markedText = text
         markedSelection = selection
-        needsDisplay = true
+        markedTextView.isHidden = text.length == 0
+        markedTextView.needsDisplay = true
     }
 
     /// Draws the text being composed over the grid at the cursor, on the

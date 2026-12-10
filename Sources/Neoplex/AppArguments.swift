@@ -1,8 +1,9 @@
 import Foundation
+import NeoplexRender
 
 /// Command-line options for the app.
 ///
-///     Neoplex [--server <addr>] [--record <file>] [--compare] [--log-events] [--nvim <path>] [--allow-old-nvim] [files...]
+///     Neoplex [--server <addr>] [--record <file>] [--compare] [--log-events] [--nvim <path>] [--allow-old-nvim] [--renderer metal|coretext] [files...]
 struct AppArguments {
     /// Write every byte to and from nvim to this file (see docs/testing.md).
     var recordURL: URL?
@@ -16,6 +17,8 @@ struct AppArguments {
     var allowOldNvim = false
     /// Attach to a running server instead of starting nvim.
     var server: String?
+    /// The backend for this run, instead of the saved setting.
+    var renderer: RendererKind?
     var files: [String] = []
 
     static func parse(_ argv: [String]) throws -> AppArguments {
@@ -42,6 +45,12 @@ struct AppArguments {
             case "--server":
                 guard let address = args.popFirst() else { throw UsageError("--server needs an address") }
                 result.server = address
+            case "--renderer":
+                guard let name = args.popFirst() else { throw UsageError("--renderer needs metal or coretext") }
+                guard let kind = RendererKind(rawValue: name.lowercased()) else {
+                    throw UsageError("unknown renderer \(name); use metal or coretext")
+                }
+                result.renderer = kind
             case "--nvim":
                 guard let path = args.popFirst() else { throw UsageError("--nvim needs a path") }
                 result.nvimPath = path
@@ -69,7 +78,7 @@ struct AppArguments {
     }
 
     static let usage = """
-        usage: Neoplex [--server <addr>] [--record <file>] [--compare] [--log-events] [--nvim <path>] [--allow-old-nvim] [files...]
+        usage: Neoplex [--server <addr>] [--record <file>] [--compare] [--log-events] [--nvim <path>] [--allow-old-nvim] [--renderer metal|coretext] [files...]
 
           --server <addr>  attach to a running nvim server (a socket path or host:port);
                            closing the window detaches and leaves it running
@@ -78,5 +87,6 @@ struct AppArguments {
           --log-events     print every redraw event (default: one line per flush)
           --nvim <path>    nvim executable to use (default: first nvim on the login-shell PATH)
           --allow-old-nvim attach to an nvim older than the supported minimum, for development
+          --renderer <r>   draw with metal or coretext for this run (default: the View › Renderer setting)
         """
 }

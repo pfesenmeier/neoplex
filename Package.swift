@@ -15,7 +15,9 @@ var targets: [Target] = [
 // CoreText and AppKit exist only on macOS, so Linux builds leave these out.
 #if os(macOS)
 products.append(.executable(name: "Neoplex", targets: ["Neoplex"]))
+products.append(.executable(name: "neoplex-bench", targets: ["neoplex-bench"]))
 targets += [
+    .executableTarget(name: "neoplex-bench", dependencies: ["NeoplexCore", "NeoplexRender"]),
     .target(name: "NeoplexRender", dependencies: ["NeoplexCore"]),
     .executableTarget(name: "Neoplex", dependencies: ["NeoplexCore", "NeoplexRender"]),
     .testTarget(name: "NeoplexRenderTests", dependencies: ["NeoplexRender"]),

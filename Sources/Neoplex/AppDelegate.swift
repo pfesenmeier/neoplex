@@ -1,5 +1,6 @@
 import AppKit
 import NeoplexCore
+import NeoplexRender
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSMenuDelegate {
@@ -56,6 +57,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     @objc private func setOptionAsMeta(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? String, let value = OptionAsMeta(rawValue: id) else { return }
         Preferences.optionAsMeta = value
+    }
+
+    /// View › Renderer: saved, and applied to the window at once.
+    @objc private func setRenderer(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String, let kind = RendererKind(rawValue: id) else { return }
+        Preferences.renderer = kind
+        session?.setRenderer(kind)
     }
 
     // MARK: Text size
@@ -141,6 +149,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         if menuItem.action == #selector(connectToServer(_:)) {
             return menuItem.state != .on
         }
+        if menuItem.action == #selector(setRenderer(_:)) {
+            menuItem.state = menuItem.representedObject as? String == session?.rendererKind.rawValue ? .on : .off
+        }
         if menuItem.action == #selector(setOptionAsMeta(_:)) {
             menuItem.state = menuItem.representedObject as? String == Preferences.optionAsMeta.rawValue ? .on : .off
         }
@@ -192,6 +203,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             item.isHidden = hidden
             item.allowsKeyEquivalentWhenHidden = hidden
         }
+        viewMenu.addItem(.separator())
+        let rendererMenu = NSMenu()
+        for kind in RendererKind.allCases {
+            let item = rendererMenu.addItem(withTitle: kind.title, action: #selector(setRenderer(_:)), keyEquivalent: "")
+            item.representedObject = kind.rawValue
+            item.target = self
+        }
+        let rendererItem = viewMenu.addItem(withTitle: "Renderer", action: nil, keyEquivalent: "")
+        rendererItem.submenu = rendererMenu
         let viewItem = NSMenuItem()
         viewItem.submenu = viewMenu
 

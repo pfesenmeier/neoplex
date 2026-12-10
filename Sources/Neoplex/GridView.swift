@@ -1,21 +1,39 @@
 import AppKit
 import NeoplexCore
 import NeoplexRender
+import QuartzCore
 
 /// Shows the newest model snapshot through a renderer backend.
 ///
-/// Snapshots arrive once per flush. AppKit coalesces `needsDisplay`, so the
-/// view draws at most once per display refresh, always from the newest
-/// snapshot; the ones in between are dropped.
+/// Snapshots arrive once per flush, and the view draws at most once per
+/// display refresh, always from the newest snapshot; the ones in between
+/// are dropped. The CoreText backend draws in `draw(_:)`, which AppKit
+/// coalesces. The Metal backend draws into a `MetalGridView` on the view's
+/// display link, which runs only while there is something new to show.
 @MainActor
 final class GridView: NSView {
-    /// Replaced when `guifont` or `linespace` changes.
+    /// Replaced when `guifont` or `linespace` changes, or the backend does.
     var renderer: Renderer {
-        didSet { needsDisplay = true }
+        didSet { rendererChanged() }
     }
     private var snapshot: Model?
-    /// Draw times since the last summary was logged.
+    /// Draw times since the last summary was logged: CPU time in the
+    /// backend, and for Metal the GPU time and the time from a snapshot
+    /// arriving to its frame being on screen.
     private var frameStats = FrameStats()
+    private var gpuStats = FrameStats()
+    private var latencyStats = FrameStats()
+    private var waitStats = FrameStats()
+
+    /// Set while the Metal backend is in use.
+    private var metalView: MetalGridView?
+    private var displayLink: CADisplayLink?
+    /// A Metal frame is due at the next display refresh.
+    private var frameNeeded = false
+    /// When the oldest snapshot not yet drawn arrived, on
+    /// `CACurrentMediaTime`'s clock. Nil when the frame is only a cursor blink.
+    private var snapshotTime: CFTimeInterval?
+    let markedTextView = MarkedTextView()
 
     /// Receives keys in `nvim_input` notation.
     var onInput: ((String) -> Void)?
@@ -65,6 +83,9 @@ final class GridView: NSView {
         // Until the next draw, keep the old frame pinned top-left so a shrink
         // crops it, as a terminal does, instead of squashing it to fit.
         layerContentsPlacement = .topLeft
+        markedTextView.grid = self
+        addSubview(markedTextView)
+        rendererChanged()
     }
 
     @available(*, unavailable)
@@ -85,18 +106,99 @@ final class GridView: NSView {
         let old = self.snapshot
         self.snapshot = snapshot
         presentCount += 1
+        if snapshotTime == nil { snapshotTime = CACurrentMediaTime() }
         // The blink starts over when the cursor moves or changes style, so it
         // is always visible right after typing.
         if old?.cursor != snapshot.cursor || old?.cursorStyle != snapshot.cursorStyle {
             restartBlink()
         }
-        needsDisplay = true
+        if markedText.length > 0 { markedTextView.needsDisplay = true }
+        requestFrame()
     }
 
     /// Call when the window becomes or stops being key: only the key window blinks.
     func windowKeyChanged() {
         restartBlink()
+        requestFrame()
+    }
+
+    /// Asks the backend for a new frame from the current snapshot.
+    func requestFrame() {
+        guard metalView != nil else {
+            needsDisplay = true
+            return
+        }
+        // With the link idle (nothing drawn for a refresh or more), draw now:
+        // waking the link first would add up to a refresh of latency. While
+        // frames keep coming, the link paces them to one per refresh.
+        if let displayLink, displayLink.isPaused {
+            displayLink.isPaused = false
+            renderMetal(transaction: false)
+        } else {
+            frameNeeded = true
+        }
+    }
+
+    /// Sets up the view for the current backend: Metal draws into a layer
+    /// of its own on the display link, CoreText into this view.
+    private func rendererChanged() {
+        if let metal = renderer as? MetalRenderer {
+            if metalView == nil {
+                let view = MetalGridView(device: metal.device)
+                view.frame = bounds
+                addSubview(view, positioned: .below, relativeTo: markedTextView)
+                metalView = view
+                let link = displayLink(target: self, selector: #selector(displayLinkFired(_:)))
+                link.add(to: .main, forMode: .common)
+                displayLink = link
+            }
+            metal.onGPUTime = { [weak self] ms in
+                DispatchQueue.main.async { MainActor.assumeIsolated { self?.gpuStats.add(milliseconds: ms) } }
+            }
+        } else if let metalView {
+            logFrameStats()
+            metalView.removeFromSuperview()
+            self.metalView = nil
+            displayLink?.invalidate()
+            displayLink = nil
+            frameNeeded = false
+        }
+        markedTextView.frame = bounds
+        markedTextView.needsDisplay = true
         needsDisplay = true
+        requestFrame()
+    }
+
+    @objc private func displayLinkFired(_ link: CADisplayLink) {
+        guard frameNeeded else {
+            // Nothing new: stop until the next snapshot or blink.
+            link.isPaused = true
+            return
+        }
+        renderMetal(transaction: false)
+    }
+
+    /// Draws the current snapshot with Metal now. With `transaction` the
+    /// frame appears in the same Core Animation transaction as a window
+    /// resize, so the two stay in step.
+    private func renderMetal(transaction: Bool) {
+        guard let metalView, let metal = renderer as? MetalRenderer, let snapshot else { return }
+        frameNeeded = false
+        metalView.updateDrawableSize()
+        var presented: (@Sendable (CFTimeInterval) -> Void)?
+        if let arrived = snapshotTime {
+            presented = { [weak self] time in
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated { self?.latencyStats.add(milliseconds: (time - arrived) * 1000) }
+                }
+            }
+        }
+        snapshotTime = nil
+        metal.render(snapshot, size: metalView.bounds.size, scale: metalView.scale, cursorVisible: cursorOn,
+                     to: metalView.metalLayer, transaction: transaction, presented: presented)
+        frameStats.add(milliseconds: metal.lastCPUTime)
+        waitStats.add(milliseconds: metal.lastWaitTime)
+        if frameStats.count >= 300 { logFrameStats() }
     }
 
     private func restartBlink() {
@@ -104,7 +206,7 @@ final class GridView: NSView {
         blinkTimer = nil
         if !cursorOn {
             cursorOn = true
-            needsDisplay = true
+            requestFrame()
         }
         guard let blink = snapshot?.cursorStyle.blink, window?.isKeyWindow == true else { return }
         scheduleBlink(after: blink.wait)
@@ -122,7 +224,7 @@ final class GridView: NSView {
     private func blinkTick() {
         guard let blink = snapshot?.cursorStyle.blink else { return restartBlink() }
         cursorOn.toggle()
-        needsDisplay = true
+        requestFrame()
         scheduleBlink(after: cursorOn ? blink.on : blink.off)
     }
 
@@ -132,7 +234,12 @@ final class GridView: NSView {
         guard changed else { return }
         // Redraw the current grid at the new size right away, so space a grow
         // uncovers gets the background without waiting for nvim.
-        needsDisplay = true
+        if metalView != nil {
+            metalView?.frame = bounds
+            renderMetal(transaction: inLiveResize)
+        } else {
+            needsDisplay = true
+        }
         if inLiveResize {
             // Throttled rather than debounced, so the grid keeps up while dragging.
             guard !resizePending else { return }
@@ -157,6 +264,8 @@ final class GridView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
+        // The Metal view covers this one, so there is nothing to draw here.
+        guard metalView == nil else { return }
         guard let snapshot, let context = NSGraphicsContext.current?.cgContext else {
             NSColor.black.setFill()
             dirtyRect.fill()
@@ -164,15 +273,22 @@ final class GridView: NSView {
         }
         let start = DispatchTime.now().uptimeNanoseconds
         renderer.draw(snapshot, in: context, size: bounds.size, cursorVisible: cursorOn)
-        drawMarkedText(snapshot, in: context)
         frameStats.add(milliseconds: Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000)
         if frameStats.count >= 300 { logFrameStats() }
     }
 
-    /// Logs draw times so far (the M7 baseline) and starts a new count.
+    /// Logs draw times so far and starts a new count.
     func logFrameStats() {
         guard frameStats.count > 0 else { return }
-        Log.info("draw times, CoreText: \(frameStats.summary)")
+        if metalView != nil {
+            Log.info("draw times, Metal: CPU \(frameStats.summary); waiting for a drawable \(waitStats.summary); "
+                + "GPU \(gpuStats.summary); snapshot to screen \(latencyStats.summary)")
+        } else {
+            Log.info("draw times, CoreText: \(frameStats.summary)")
+        }
         frameStats.reset()
+        gpuStats.reset()
+        latencyStats.reset()
+        waitStats.reset()
     }
 }

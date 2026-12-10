@@ -22,8 +22,14 @@
   against itself. `NEOPLEX_UPDATE_SNAPSHOTS=1` rewrites only the
   `.snapshot` files from the existing recordings, for when the snapshot
   format or the model changes. Read the diff before committing.
-- Once there are two backends (M7), recordings also produce **image
-  snapshots** on macOS, so CoreText and Metal frames can be diffed.
+- With two backends (M7), `MetalRendererTests` draws scenes and every
+  recording with both, at 1x and 2x, and diffs the pixels. CoreText is
+  the reference; more than 0.01% of pixels differing by more than 24 (of
+  255) in any channel fails. On a failure the CoreText, Metal and diff
+  images go to `.build/render-diffs/`; `NEOPLEX_SAVE_RENDERS=1` saves
+  them for every scene. The images are not committed: CoreText's own
+  output changes with the macOS version, so a stored image would go
+  stale while the two backends still agree.
 
 ## 2. Compare against the terminal (from M1)
 
@@ -92,7 +98,20 @@ NEOPLEX_NVIM=~/.local/bin/nvim-nightly scripts/test.sh
   the drawn ranges has shapes, and that lines join across cells and across
   tall rows, in pixels.
 
-## 4. Driving the GUI
+## 4. Frame times
+
+`swift run -c release neoplex-bench` times full-frame draws with both
+backends: 80x24, a full-screen MacBook window with two splits, and a 5K
+screen at 11pt with four splits, scrolling a line per frame the way nvim
+does. `--scene N` runs one scene, `--metal-only` skips CoreText (for
+`sample`), `--frames N` sets the count.
+
+The app logs its own times every 300 frames, on quit and when the
+backend changes: CPU per frame, and for Metal also the wait for a
+drawable, the GPU time and the time from a snapshot arriving to its frame
+being on screen.
+
+## 5. Driving the GUI
 
 macOS automation (accessibility, Claude's computer-use tools) targets apps
 by bundle identifier, and a bare SwiftPM executable has none.
@@ -112,7 +131,7 @@ Once launched, the app can be screenshotted, clicked, typed into and
 driven through its menu in the background. To capture a window from the
 shell instead, pass its CGWindowID to `screencapture -x -o -l <id>`.
 
-## 5. Manual exit tests
+## 6. Manual exit tests
 
 Each milestone in [roadmap.md](roadmap.md) has an exit test. Record the
 date and Neovim version when one passes, so later regressions are easier

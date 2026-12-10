@@ -31,12 +31,23 @@ NeoplexRender    (macOS)
                  the backend only draws the runs
   BoxDrawing     box, block and Powerline characters → cell-filling
                  rects and paths, instead of font glyphs (M5)
-  CoreTextRenderer  first backend (M2)
-  MetalBackend   (M7)
+  Frame          FrameBuilder: snapshot → ordered draw ops (fills, glyph
+                 runs, box characters, underline patterns), with each
+                 row's ops cached by the row's storage (M7). Both backends
+                 paint the same list
+  CoreTextRenderer  reference backend (M2): paints a Frame with CoreGraphics
+  MetalRenderer  GPU backend (M7): one instanced draw of quads per frame,
+                 shaders compiled from source at startup
+  GlyphAtlas     glyphs, box characters and underline pieces, rasterized
+                 once with CoreGraphics at the display's scale (M7)
+  SmoothingLevels  CoreGraphics' color-dependent font smoothing, probed
+                 so atlas glyphs match CoreText's weight (M7)
 
 Neoplex.app      (AppKit)
   Session        one NvimSession and one Model per window
-  GridView       hosts a renderer backend (input, IME and mouse from M3)
+  GridView       hosts a renderer backend (input, IME and mouse from M3);
+                 for Metal, a CAMetalLayer subview driven by the view's
+                 display link, and an overlay for IME marked text
   App            menus, settings, documents
 ```
 

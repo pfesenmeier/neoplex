@@ -54,6 +54,9 @@ Considered and not recommended:
 - **A cross-platform UI (Avalonia, Electron, Tauri).** Not native, and
   against the point of the project.
 
+For reaching nvim in WSL, TCP and Hyper-V sockets were also considered;
+see [WSL in detail](#wsl-in-detail).
+
 The cost of two implementations is drift. The answer is to make the
 protocol behavior a spec with shared fixtures, not a habit.
 
@@ -116,10 +119,21 @@ addresses stay bare, so they match what `:connect` prints.
 
 ## WSL in detail
 
-WSL2 is a VM. A Unix socket inside it cannot be reached from Windows
-(the AF_UNIX interop only ever worked on WSL1), and a TCP listener is
-reachable but unauthenticated: any local process could drive your
-editor. So:
+WSL2 is a VM, and nvim's own addresses inside it are Unix sockets, which
+Windows cannot reach. Windows has AF_UNIX sockets, and on WSL1 a Windows
+process could connect to a socket a Linux process made under `/mnt/c`,
+but that interop never came to WSL2 (a long-standing open WSL issue),
+and the `\\wsl.localhost\` share does not expose sockets either. The
+ways across that do exist, and why the relay below is the default:
+
+| Way across | Works natively? | Trade-off |
+|------------|-----------------|---------------------|
+| **TCP over localhost** (`nvim --listen 127.0.0.1:<port>`, reached through WSL's localhost forwarding or mirrored networking) | Yes | nvim's RPC has no authentication or token. A Unix socket sits in nvim's 0700 run directory, so only your user can connect; a loopback port is open to every local user and process. On a single-user machine that difference is modest (malware running as you can already do anything), but it is real on shared ones. The bigger problem is fit: `serverlist()`, bare `:connect`, the run-directory scan and probably the server `:restart` starts all use nvim's default Unix addresses, so TCP alone would leave the `restart` event pointing at an address Windows can't reach (to verify, below). |
+| **Hyper-V sockets** (`AF_HYPERV` on Windows, `AF_VSOCK` in the VM), the channel `wsl.exe` and Docker Desktop use | Yes, at the platform level | nvim cannot listen on vsock, so a relay inside the distro is needed anyway. The Windows side also needs the VM's ID and a service GUID registered under HKLM, which needs admin rights. |
+| **AF_UNIX interop** | WSL1 only | Not available on WSL2. |
+| **Relay over `wsl.exe` stdio** | Yes | The default: it reuses a channel Windows already sets up and protects, needs no admin rights, ports or installs, and keeps nvim's own addresses working. The same pattern as the `npiperelay` ssh-agent bridges, in the other direction. |
+
+So:
 
 - **Starting a server** goes through `wsl.exe` with stdio pipes, exactly
   like `--embed` on the Mac. `wsl.exe` carries stdin/stdout over the VM
@@ -135,7 +149,14 @@ editor. So:
   transport: `NvimSession` sees a `Stream` either way.
 - **TCP** (`nvim --listen 127.0.0.1:<port>` with WSL's localhost
   forwarding or mirrored networking) is available as an explicit opt-in
-  for people who want it, never the default (open question WQ7).
+  for people who want it, never the default (open question WQ7). It only
+  covers servers started that way; `:restart` and discovery still go
+  through the relay unless the check below shows otherwise.
+- **Verify first:** what `listen_addr` the `restart` event carries for a
+  server started with `--listen 127.0.0.1:<port>` (the same TCP address,
+  or a new default Unix socket), and the same for a server started with a
+  custom Unix path. This decides how much of the TCP option is usable
+  and how the relay routes restarts. It is the first task of W5.
 - **Detach and reattach.** A detached server keeps the distro alive.
   `wsl --shutdown` or a Windows restart ends it; discovery just stops
   listing it. A dropped relay looks like a lost socket, and the "is the
@@ -369,7 +390,8 @@ on `nvim.exe`.
 
 ### Phase WB: WSL
 
-**W5. WSL host (L).** Distros, starting nvim under the login shell,
+**W5. WSL host (L).** First, the `restart` address check from
+[WSL in detail](#wsl-in-detail). Then distros, starting nvim under the login shell,
 the Lua relay, host-qualified addresses, `restart`/`connect` routed back
 through the relay, discovery per distro, path translation for Explorer
 and drag and drop, the "Starting Ubuntu…" state, first-run host choice,
@@ -477,7 +499,7 @@ with one worktree native and one in WSL.
 | WQ4 | Win2D or raw Direct2D for the reference renderer? | W2 | Vortice (raw D2D/DWrite), since W7 needs the same DirectWrite objects for the atlas; Win2D only if it saves real time in W2. |
 | WQ5 | App shortcut policy without a Cmd key | W3 | All Ctrl and Alt chords to nvim; a short remappable Ctrl+Shift set for the app. |
 | WQ6 | Default host on first run | W5 | Ask once; remember; per-window and per-workspace override. |
-| WQ7 | Allow TCP to WSL servers? | W5 | Opt-in only, bound to 127.0.0.1, with a warning that it is unauthenticated. |
+| WQ7 | Allow TCP to WSL servers? | W5 | Opt-in only, bound to 127.0.0.1, with a note that any local user or process can connect. Settle after the `restart` address check at the start of W5: if `:restart` drops the TCP address, the option covers too little to be worth it. |
 | WQ8 | Bundle `nvim.exe`? | W2, W13d | No, as on the Mac (#3): find it. Offer `winget install Neovim.Neovim` when it is missing. Never install nvim into a distro. |
 | WQ9 | Packaging and updates | W13d | MSIX (needed for the modern Explorer menu and the execution alias) + winget; Velopack only if MSIX updates prove painful. |
 | WQ10 | WSL1 support | W5 | Works through the same relay; test it, don't optimize for it. |

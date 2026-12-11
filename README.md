@@ -40,6 +40,7 @@ single run.
 - [Architecture](docs/architecture.md): packages, data flow, invariants
 - [Testing](docs/testing.md): record/replay, compare mode, unit tests
 - [Open questions](docs/open-questions.md): decisions the roadmap depends on
+- [Windows (proposal)](docs/windows.md): a WinUI 3 / C# app with WSL as a first-class host, after the Mac version
 - [Workspaces (draft)](docs/workspaces.md): servers, folders and worktrees, and the Dock menu
 - [Design touch point: Rex](docs/design/rex.md): the pane-chrome look we're aiming for
 - [Concept: server sidebar](docs/design/sidebar.md): servers grouped by repo, with agent and build activity ([mockups](https://claude.ai/artifact/LECjU4jqFy6L4Dz2xB6dYQ))

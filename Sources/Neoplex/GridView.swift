@@ -115,8 +115,27 @@ final class GridView: NSView {
             guard backgroundAlpha != oldValue else { return }
             renderer.backgroundAlpha = backgroundAlpha
             metalView?.metalLayer.isOpaque = backgroundAlpha >= 1
+            needsDisplay = true
             requestFrame()
         }
+    }
+
+    // Under Metal this view draws nothing itself, so it has no backing store:
+    // one would hold stale pixels (this view is opaque, so AppKit never
+    // clears it), and they show through while a growing window uncovers
+    // space the last Metal frame doesn't cover. The layer is filled with
+    // nvim's background instead, but only in an opaque window: in a
+    // translucent one it would sit under the Metal frame's own translucent
+    // background and make the grid less see-through than the chrome.
+    override var wantsUpdateLayer: Bool { metalView != nil }
+
+    override func updateLayer() {
+        guard backgroundAlpha >= 1 else {
+            layer?.backgroundColor = nil
+            return
+        }
+        let rgb = snapshot?.defaultColors.background ?? Model.DefaultColors.initial.background
+        layer?.backgroundColor = ChromeView.nsColor(rgb).cgColor
     }
 
     /// The view size that fits a grid exactly.
@@ -140,6 +159,11 @@ final class GridView: NSView {
             restartBlink()
         }
         if markedText.length > 0 { markedTextView.needsDisplay = true }
+        // Under Metal the layer's own color shows wherever the Metal frame
+        // doesn't reach yet, so it follows nvim's background.
+        if metalView != nil, old?.defaultColors.background != snapshot.defaultColors.background {
+            needsDisplay = true
+        }
         requestFrame()
     }
 
@@ -186,6 +210,8 @@ final class GridView: NSView {
             metalView.removeFromSuperview()
             self.metalView = nil
             frameNeeded = false
+            // CoreText draws the background itself, translucent or not.
+            layer?.backgroundColor = nil
         }
         if displayLink == nil {
             let link = displayLink(target: self, selector: #selector(displayLinkFired(_:)))

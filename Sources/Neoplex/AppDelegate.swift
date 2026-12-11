@@ -110,7 +110,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
 
     /// The window opacities View › Transparency offers.
-    private static let opacities: [(String, Double)] = [("Opaque", 1), ("95%", 0.95), ("90%", 0.9), ("80%", 0.8), ("70%", 0.7)]
+    private static let opacities: [(String, Double)] = [("Opaque", 1), ("95%", 0.95), ("90%", 0.9), ("80%", 0.8), ("70%", 0.7), ("60%", 0.6), ("50%", 0.5), ("40%", 0.4)]
 
     /// A submenu of choices, each calling `action` with its value.
     private func choiceMenu(_ title: String, _ choices: [(String, Any)], action: Selector, in menu: NSMenu) {

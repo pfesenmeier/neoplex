@@ -537,7 +537,7 @@ easing), and optional transparency, blur, saturation and brightness.
 One animation-style setting (Snappy, Natural, Off) for every animation,
 forced off when Reduce Motion is on.
 
-**Status (2026-12-10, in progress):** built, ahead of M9 by choice (open
+**Status (2026-12-10, nvim 0.13.0-dev-2260):** done, ahead of M9 by choice (open
 question 13). The Rex checklist was captured first: measurements and
 screenshots are in [design/rex.md](design/rex.md) ("Measured from the app").
 There is no titlebar: the window is one Rex-style card on a frame
@@ -549,7 +549,7 @@ colors from nvim's background: Glass has a frame a little lighter than a
 dark card, a dark hairline edge and a shadow; Classic a darker frame and a
 faint light edge. View menu: Appearance (Auto, Light, Dark), Interface
 Style, Tint with Colorscheme, Animation (Snappy, Natural, Off, forced off
-under Reduce Motion), Transparency (the frame, card and default background
+under Reduce Motion), Transparency (Opaque down to 40%; the frame, card and default background
 each cover their own part, so the window is equally see-through
 everywhere; text stays opaque) and Blur Behind Window. Saturation and
 brightness of the blur have no public API and are left out.
@@ -563,10 +563,14 @@ which both backends draw alike (`MetalRendererTests.animatedCursor`). The
 display link now also paces CoreText frames while the cursor animates.
 
 Side by side with Rex: `docs/design/m8-side-by-side.png`, on the local-only `screenshots` bookmark.
-Still to check by hand: a live resize, full screen and back (the traffic
-lights must return to the header), dragging the window by its header, the
-cursor animation while typing fast, a translucent window with blur on, and
-switching each View setting while nvim runs.
+Checked by hand: a live resize (on the mini.starter screen, which turned up
+stale pixels from the grid view's own layer showing through a growing window;
+under Metal the view now has no backing store and fills its layer with nvim's
+background, only when the window is opaque), full screen and back, dragging
+by the header, the cursor animation while typing fast and its blink (which
+follows `'guicursor'`, so by default only terminal mode blinks), a
+translucent window with blur, and switching each View setting while nvim
+runs.
 
 **Exit test:** a side-by-side screenshot matches the mockup. The cursor
 animation never lags behind typing.

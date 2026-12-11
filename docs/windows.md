@@ -1,7 +1,7 @@
 # Proposal: Neoplex for Windows (WinUI 3, C#, WSL)
 
 Status: **draft for discussion.** Nothing here is decided until it is
-recorded in the open questions at the end (WQ1–WQ13). Work starts once the
+recorded in the open questions at the end (WQ1–WQ14). Work starts once the
 Mac app has passed its Phase E gate (M13, "default editor for a week");
 the prep in [Phase W0](#phase-w0-prep-on-the-mac-side) starts earlier,
 because it is cheap now and expensive later.
@@ -15,7 +15,9 @@ switcher in the chrome, and a native status bar with a Lua API. It
 should feel like a Windows app (Mica, snap layouts, jump lists, Explorer
 integration), not a Mac app in a Windows frame. The design touch point
 is **Windows 11 Notepad** (see [Look and feel](#look-and-feel-windows-11-notepad)),
-the way Rex is for the Mac.
+the way Rex is for the Mac. The **WinUI 3 Gallery** and Microsoft's
+**Intelligent Terminal** are the aspirations beyond it (see
+[Design aspirations](#design-aspirations-winui-3-gallery-and-intelligent-terminal)).
 
 One thing is new: **WSL is a first-class place to run nvim.** Most people
 who edit code on Windows with Neovim run it in WSL, and today that means
@@ -247,6 +249,44 @@ What not to take: Notepad's single-document model (Neoplex windows are
 nvim servers with splits and buffers), and its formatting toolbar and
 other features that duplicate what nvim does.
 
+### Design aspirations: WinUI 3 Gallery and Intelligent Terminal
+
+Notepad sets the baseline. Two other Microsoft apps show where it can go:
+
+- **WinUI 3 Gallery** (Microsoft Store, source in
+  `microsoft/WinUI-Gallery`) is the reference for every XAML control
+  Neoplex uses: `TabView`, `MenuBar`, `NavigationView`, setting cards,
+  `InfoBar`, `TeachingTip`, flyouts, the title bar, backdrops and
+  theme resources. Take a control's look, states, spacing, animation and
+  keyboard behavior from its Gallery page and sample code, not from
+  memory or a screenshot. If Neoplex's chrome sits next to the Gallery
+  and looks off, that is a bug. The Gallery's own pages (a left
+  navigation pane, a full-page settings view, `InfoBar`s for status) are
+  also a model for how settings and first-run look.
+- **Intelligent Terminal** (Microsoft, an experimental open-source fork
+  of Windows Terminal; 0.1 in June 2026, 0.3 at the end of 2026) is the
+  newest Microsoft-built app in this space, and the closest relative
+  Neoplex has on Windows: a WinUI chrome around a custom-drawn text grid
+  (Windows Terminal's Atlas engine, also the W7 reference), and a
+  docked pane next to the grid. Look at it for:
+  - the **sidebar for tabs and agents** (0.3), as a model for Neoplex's
+    vertical tab bar and the server/workspace sidebar (W11, W14);
+  - the **docked side pane** that sits beside the grid without
+    disturbing it, as a model for pane chrome and any future side panels;
+  - **live status from the shell** through OSC 7501, to compare with
+    Neoplex's OSC status handler and the M12 chrome protocol. If the
+    escape sequence suits nvim, supporting the same one in `:terminal`
+    buffers is cheap and lets one plugin feed both apps;
+  - how it handles WSL, bash and Windows 10 (0.1.1), and how it
+    installs next to Windows Terminal from the Store and winget.
+
+  It is a preview and still changing, so record what is taken from it,
+  with the version, in `docs/design/notepad.md`, and re-check it before
+  W8 and W11.
+
+What not to take from either: the Gallery is a catalogue, not an app
+layout, and Intelligent Terminal's AI agent features are out of scope.
+
 Before W8, capture Notepad the way Rex was captured: screenshots in
 light and dark, and measurements of the title bar, tab, menu row and
 status bar heights, paddings and corner radii at 100% and 150%, in
@@ -283,6 +323,55 @@ status bar heights, paddings and corner radii at 100% and 150%, in
   Mica Alt and a solid fill are options, and Desktop Acrylic is used
   when the transparency slider is below 100%. `ChromePalette`'s math
   ports as is, for the optional tint.
+
+## ConPTY for `:terminal`
+
+`:terminal` and `jobstart(…, {pty = true})` on Windows go through
+ConPTY. Neovim's docs (`:help terminal-conpty`) say that the system
+ConPTY (in `kernel32.dll`) mangles some VT sequences and can garble
+`:terminal` output. They recommend a newer ConPTY from the Windows
+Terminal project: put its `conpty.dll` and `OpenConsole.exe` next to
+`nvim.exe`. Nvim loads `conpty.dll` if it finds one (with libuv's
+`uv_dlopen`, so the normal DLL search order applies), else falls back to
+the system ConPTY, and writes which one it used to `$NVIM_LOG_FILE`:
+`Loaded new ConPTY from conpty.dll` or `Loaded system ConPTY from
+kernel32.dll`.
+
+A Neovim GUI is where people live in `:terminal`, so Neoplex should
+handle this instead of leaving it to each user:
+
+- **Where the files come from.** Microsoft's
+  `Microsoft.Windows.Console.ConPTY` NuGet package carries `conpty.dll`
+  and `OpenConsole.exe` per architecture (x64, arm64). Windows Terminal's
+  release zips do not reliably include `conpty.dll`. Neoplex ships the
+  package's files for its own architecture inside the MSIX, pinned to a
+  version and updated with the app.
+- **How nvim finds them.** "Next to `nvim.exe`" is often a directory
+  Neoplex should not write to: winget's MSI installs into
+  `Program Files` (admin), and Scoop replaces the version directory on
+  every update. Because nvim loads the DLL by bare name, a directory on
+  nvim's `PATH` also works. The default is to start native nvim with
+  Neoplex's ConPTY directory prepended to its `PATH`, which changes no
+  install and survives nvim updates. **Verify first** (W2): that
+  `uv_dlopen` finds it there, that `conpty.dll` finds `OpenConsole.exe`
+  next to itself rather than next to `nvim.exe`, and that loading
+  works from inside an MSIX package's install directory. If the `PATH`
+  route fails, the fallback is a one-click "Install a newer ConPTY next
+  to nvim.exe" (elevating if needed), redone after nvim updates.
+- **Not for servers Neoplex didn't start.** `:connect`, `--server` and the
+  switcher attach to an nvim whose `PATH` is already set. For those,
+  `:checkhealth neoplex` and the settings page report which ConPTY the
+  server loaded and offer the install-next-to-`nvim.exe` route.
+- **Checking which one loaded.** A health check starts `nvim --headless`
+  with a temporary `NVIM_LOG_FILE`, opens a pty job and reads the log
+  line above. Show the result in settings (Fluent setting card:
+  "Terminal: ConPTY 1.24 (bundled)" or "System ConPTY: `:terminal`
+  output may be garbled", with a fix button).
+- **WSL is unaffected.** nvim in a distro uses Linux ptys. This applies
+  only to the Native host.
+- **Users can opt out**, e.g. to use their own `conpty.dll` next to
+  `nvim.exe`, which wins because the application directory comes before
+  `PATH` in the search order.
 
 ## Conformance: one spec, two implementations
 
@@ -363,9 +452,13 @@ a byte-identical snapshot; msgpack fuzz tests pass; runs on Linux CI.
 **W2. Draw the grid (M).** `nvim.exe --embed`, a WinUI 3 window, a
 `SwapChainPanel`, and the Direct2D/DirectWrite reference renderer,
 redrawing on flush. Finding nvim: `PATH`, then winget, Scoop and
-Chocolatey locations; `--nvim` and `NEOPLEX_NVIM` override. *Exit:* a
-file looks the same as nvim in Windows Terminal, cell for cell, at 100%
-and 150%.
+Chocolatey locations; `--nvim` and `NEOPLEX_NVIM` override. The
+bundled ConPTY on nvim's `PATH`, with the checks from
+[ConPTY for `:terminal`](#conpty-for-terminal). *Exit:* a file looks the
+same as nvim in Windows Terminal, cell for cell, at 100% and 150%; the
+nvim log says `Loaded new ConPTY from conpty.dll`, and a `:terminal`
+running a TUI (e.g. `htop` over ssh, or `lazygit`) draws without
+garbling.
 
 **W3. Keyboard, IME, clipboard (L).** Starts with the IME spike. Key
 table from `fixtures/keys.json` plus the Windows cases; Alt as Meta;
@@ -459,7 +552,7 @@ chain. Sized L as a phase.
 - **W13c. Multiple windows and the jump list:** the taskbar jump list
   is the Dock menu: running servers (native and per distro), recents,
   New Window, New Window in a distro.
-- **W13d. Distribution:** MSIX, signed (Azure Trusted Signing or an OV
+- **W13d. Distribution:** MSIX with the bundled ConPTY files, signed (Azure Trusted Signing or an OV
   certificate), a winget manifest, updates through App Installer or
   Velopack (open question WQ9). Set up signing during Phase WA, as on the
   Mac.
@@ -487,6 +580,7 @@ with one worktree native and one in WSL.
 | Behavior drift between the two apps | Two codebases fix the same bug differently | Shared fixtures, key tables, Lua and specs; a fixture per bug |
 | `:restart`/`:connect` differences on `nvim.exe` | Hard requirement 1 | Verify on Windows nightly at the start of W4b; file upstream bugs early |
 | Fractional DPI rendering | Blurry or uneven cells | Snap metrics; pixel tests at four scales |
+| Old system ConPTY garbles `:terminal` | `:terminal` is a daily tool in a GUI | Ship a newer ConPTY and put it on nvim's `PATH`; health check and fix button in settings |
 | Maintenance load | Two native apps for one person | Port only once the Mac milestone is done; keep the Windows app a follower, not a co-lead |
 
 ## Open questions
@@ -506,3 +600,4 @@ with one worktree native and one in WSL.
 | WQ11 | One repo or two? | W0 | One repo (layout above). |
 | WQ12 | Does the Windows app track the Mac app's versions? | W13d | Same protocol version for `neoplex.nvim` and the chrome protocol; independent app versions. |
 | WQ13 | Show Notepad's menu bar row by default? | W8 | Yes, as Notepad does, with a View option to hide it. The server switcher and gear move into the title bar when it is hidden. |
+| WQ14 | How does native nvim get a newer ConPTY? | W2 | Bundle `Microsoft.Windows.Console.ConPTY`'s files in the MSIX and prepend their directory to nvim's `PATH`; install next to `nvim.exe` only on request. Confirm the `PATH` route works before relying on it. |

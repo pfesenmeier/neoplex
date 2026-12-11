@@ -1,7 +1,7 @@
 # Proposal: Neoplex for Windows (WinUI 3, C#, WSL)
 
 Status: **draft for discussion.** Nothing here is decided until it is
-recorded in the open questions at the end (WQ1–WQ15). Work starts once the
+recorded in the open questions at the end (WQ1–WQ20). Work starts once the
 Mac app has passed its Phase E gate (M13, "default editor for a week");
 the prep in [Phase W0](#phase-w0-prep-on-the-mac-side) starts earlier,
 because it is cheap now and expensive later.
@@ -94,6 +94,7 @@ Neoplex.App        (WinUI 3)
   Session          one NvimSession and one Model per window
   GridPanel        SwapChainPanel, composition swap chain, input, IME, pointer
   Chrome           title bar, tab bar, status bar, switcher, sidebar in XAML
+  WebViews         WebView2 over nvim windows: Markdown view, browser view
   App              windows, settings, jump list, single-instance, CLI
 ```
 
@@ -310,7 +311,9 @@ What to take from it:
 
 What not to take: Notepad's single-document model (Neoplex windows are
 nvim servers with splits and buffers), and its formatting toolbar and
-other features that duplicate what nvim does.
+other features that duplicate what nvim does. Its formatted Markdown
+view is the exception, done as a view of an nvim buffer (see
+[Markdown tabs](#markdown-tabs)).
 
 ### Design aspirations: WinUI 3 Gallery and Intelligent Terminal
 
@@ -354,6 +357,207 @@ Before W8, capture Notepad the way Rex was captured: screenshots in
 light and dark, and measurements of the title bar, tab, menu row and
 status bar heights, paddings and corner radii at 100% and 150%, in
 `docs/design/notepad.md`.
+
+## Web views: Markdown tabs and a browser (WebView2)
+
+Two features that Notepad and Intelligent Terminal point at and that a
+grid cannot do well: a **formatted Markdown view** you edit in place,
+like Notepad's Markdown formatting, and an **embedded browser** for
+docs, previews and local dev servers. Both are WebView2 (the Evergreen
+runtime is part of Windows 11, and WinUI 3 has a `WebView2` control
+that composes with the rest of the XAML), so they share one hosting
+layer, one security model and one rule:
+
+**A web view is a different renderer for an nvim window, never a
+second editor.** Each one sits over the area of an nvim window whose
+buffer stands for it, so splits, tabs, `:close`, `:only`, `<C-w>`
+motions, sessions and `:restart` keep working, and the tab bar still
+shows nvim's tabpages (hard requirement 2). Neoplex learns where each
+window is from `win_pos` and `win_float_pos` (`ext_multigrid`, W9),
+draws the web view in that rectangle, and draws nothing from the
+window's own grid underneath. Floats, the popup menu and the cmdline
+stay above it, because under multigrid they are their own surfaces
+(`ext_popupmenu` and `ext_cmdline` are XAML already).
+
+### Markdown tabs
+
+Notepad now stores light formatting as Markdown and switches between
+the formatted view and the Markdown source. Neoplex takes the
+formatted view, not the toolbar: headings at size, bold and italic
+drawn as such, list bullets, links, code blocks, tables and images,
+with the Markdown markers hidden except on the cursor's line (the "live
+preview" style that Obsidian made common). On the cursor's line the
+source shows as written, so the cursor column is a real column of the
+buffer.
+
+- **Source of truth.** The nvim buffer. Neoplex calls
+  `nvim_buf_attach` for the buffer and re-renders from
+  `nvim_buf_lines_event`s; there is no second copy of the document to
+  merge. The file on disk stays plain Markdown, byte for byte.
+- **Keys go to nvim** by default (open question WQ16). Insert mode,
+  `dw`, `.`, macros, `:s`, undo and plugins all work on the formatted
+  text, because they work on the buffer; the view only redraws. The
+  cursor, the mode and the visual selection come from `neoplex.nvim`
+  (`CursorMoved`, `ModeChanged`, `getregionpos()`), sent with
+  `rpcnotify` and throttled like status bar segments. A mouse click maps
+  the rendered position back to a buffer position and calls
+  `nvim_win_set_cursor`.
+- **Notepad-style editing** is the alternative for people who don't
+  want modal editing in this view: the editor in the web view takes the
+  keys, and each change goes to nvim as `nvim_buf_set_text` with the
+  `changedtick` it was based on (a mismatch re-syncs from the buffer).
+  Undo stays nvim's, one undo step per burst of typing.
+- **Turning it on.** A per-tab toggle in the View menu and the status
+  bar ("Formatted" / "Markdown"), a remappable Ctrl+Shift chord, and
+  `:Neoplex markdown on|off|toggle`. With the option on, a buffer with
+  `filetype=markdown` opens formatted. `w:neoplex_view = 'markdown'` is
+  the state, so `:restart` and sessions bring it back.
+- **Engine.** CodeMirror 6 with its Markdown language and live-preview
+  decorations, bundled in the app and served from a virtual host
+  (`SetVirtualHostNameToFolderMapping`), never from the network. It
+  edits text, not a rich document tree, which is what makes the round
+  trip lossless; a WYSIWYG editor that re-serializes Markdown would
+  rewrite `*` as `_` and renumber lists.
+- **Images and links on other hosts.** A relative image in a buffer on
+  `nvim.exe` loads from disk; in WSL from `\\wsl.localhost\<distro>\…`;
+  over SSH Neoplex asks nvim for the bytes (`vim.fn.readblob`) and
+  answers WebView2's `WebResourceRequested`. A link to another `.md`
+  file is `:edit` in nvim; a web link follows `gx` (below).
+- **Colors and fonts** come from the colorscheme's highlight groups
+  (`@markup.heading`, `@markup.link`, `Normal`, …) and from `guifont`
+  for code, so the formatted view matches the grid next to it.
+
+### Browser view
+
+A browser in a window: docs next to the code, a dev server's page
+beside the component that renders it, the PR you are reviewing. Like
+Intelligent Terminal's docked pane, it sits beside the grid without
+disturbing it.
+
+- **In nvim it is a buffer.** `neoplex://browser/1`, `buftype=nofile`,
+  not modifiable, in an ordinary window. Opening a page opens that
+  buffer in a split (vertical by default, `:vertical`/`:tab` modifiers
+  respected); `:q` closes the browser; `<C-w>` moves through it.
+  When focus is in the browser, keys go to the page; a short set of
+  app chords (and `<C-w>` with `g:neoplex_browser_ctrl_w = true`) returns
+  focus to nvim.
+- **Commands** (from `neoplex.nvim`): `:Browse [url]` (no url: the
+  current page or the start page), `:BrowseBack`, `:BrowseForward`,
+  `:BrowseReload`, and `:Browse!` to send the current page to the
+  system browser.
+- **Profile.** One WebView2 user data folder per Windows user
+  (`%LOCALAPPDATA%\Neoplex\WebView2`), so sign-ins persist; an
+  InPrivate option for a window (open question WQ19).
+- **Local servers.** `localhost` in a page is Windows' localhost. A
+  server in WSL2 is reached through WSL's localhost forwarding (on by
+  default) or mirrored networking. A `localhost` URL from an SSH server
+  means the remote machine, so Neoplex's Ssh host should offer to
+  forward the port (`ssh -L`) and rewrite the URL (open question WQ20).
+- **Security.** Pages get no host objects (`AddHostObjectToScript` is
+  not used) and no bridge to nvim. Only Neoplex's own pages (the
+  Markdown view, on its virtual host) may `postMessage` to the app, and
+  the app checks the origin of every message. Downloads go to the
+  user's Downloads folder with WebView2's own UI.
+
+### `gx` in the browser view
+
+Since nvim 0.10, `gx` finds the URL or path under the cursor and calls
+`vim.ui.open()`, which starts the system handler (the default browser,
+through the Windows shell on `nvim.exe`, through `wslview` or similar
+in WSL). `vim.ui.open`
+is a plain Lua function meant to be replaced, so `neoplex.nvim`
+replaces it, but only while a Neoplex UI is attached to this server and
+only for web URLs:
+
+```lua
+local system_open = vim.ui.open
+
+vim.ui.open = function(path, opt)
+  local chan = require('neoplex').ui_channel()  -- nil in a terminal-only session
+  if chan and path:match('^https?://') and vim.g.neoplex_gx ~= 'system' then
+    vim.rpcnotify(chan, 'neoplex_browse', {
+      url = path,
+      win = vim.api.nvim_get_current_win(),  -- where to split from
+    })
+    return nil, nil  -- no process to wait for, no error
+  end
+  return system_open(path, opt)
+end
+```
+
+- `ui_channel()` finds Neoplex's channel among `nvim_list_uis()` by the
+  client info Neoplex sets (as in [OSC status](design/osc-status.md)),
+  so a terminal `--remote-ui` on the same server keeps the system
+  handler, and a server Neoplex has detached from goes back to it.
+- Defaults: `gx` opens web URLs in the browser view, and a `gX` mapping
+  (`neoplex.nvim` adds it only if `gX` is free) opens them in the
+  system browser; `vim.g.neoplex_gx = 'system'` swaps the two. Files
+  and other schemes keep going to the system handler.
+- `file://` and paths to `.html` files open in the browser view too,
+  with the path translated for the host (`wslpath -w` style for WSL,
+  through `WebResourceRequested` over SSH).
+- Check `gx`'s code in the supported nvim (0.13) before relying on
+  `nil, nil`: in 0.10 it only reads the error, and in later versions it
+  may wait on the returned process.
+
+### Sending page information back to nvim
+
+Yes, both ways that matter: the page's state is pushed into nvim as it
+changes, and its content is pulled on request. nvim never runs anything
+a page sends; page text is data.
+
+**Pushed, always (cheap):** on WebView2's `SourceChanged`,
+`DocumentTitleChanged`, `NavigationCompleted` and `HistoryChanged`,
+Neoplex sets buffer variables on the browser buffer and fires an
+autocmd, through the API (`nvim_buf_set_var`, `nvim_exec_autocmds`),
+never by building an Ex command from page text:
+
+| Variable | Value |
+|----------|-------|
+| `b:neoplex_url` | the current URL |
+| `b:neoplex_title` | the document title |
+| `b:neoplex_loading` | `true` while a navigation is in progress |
+| `b:neoplex_can_go_back`, `b:neoplex_can_go_forward` | history state |
+| `b:neoplex_status` | the HTTP status of the last navigation, or the error |
+
+and `User NeoplexBrowse` with `data = { buf, url, title, event }`. A
+statusline, a tabline or a plugin reads these like any buffer variable.
+The buffer name stays `neoplex://browser/N`, so mappings can rely on it;
+the title lives only in the variable. The
+sidebar (W14) can list open pages per workspace from the same
+variables.
+
+**Pulled, on request:** `require('neoplex').browser.get(what, cb)` with
+`what` one of `text` (`innerText`), `markdown` (the readable article,
+converted with Readability and Turndown, bundled), `selection`,
+`links` (href and text), or `html`. nvim sends `rpcnotify(chan,
+'neoplex_browser_get', { id, buf, what })`; Neoplex runs a bundled
+script with `ExecuteScriptAsync` and answers with `nvim_exec_lua`,
+calling the callback by `id`. It is asynchronous, so a slow page never
+blocks nvim; a cap (default 2 MB) truncates with a note. Built on it:
+
+- `:BrowseRead`: the page as Markdown in a new scratch buffer
+  (`filetype=markdown`), for quoting, searching, or handing to an LLM
+  plugin.
+- `:BrowseYank [reg]`: the selection, or the URL with no selection,
+  into a register.
+- `:BrowseLinks`: the page's links in the location list; `<CR>` opens
+  one in the browser view.
+- A **Send to Neovim** item in the page's context menu
+  (`ContextMenuRequested`), which puts the selection in the unnamed
+  register and fires `User NeoplexBrowseSend`, for a mapping to paste
+  where you want it.
+
+**Also possible, not planned:** keeping a text snapshot of the page in
+the browser buffer's lines, so `/`, `y` and plugins see the page with
+no API. It is easy to add on `NavigationCompleted`, but large pages and
+pages that change without navigating make it a stale, expensive copy;
+`:BrowseRead` covers the need on demand.
+
+The protocol (`neoplex_browse`, `neoplex_browser_get`, the variables
+and the autocmds) goes in `chrome-protocol.md` next to the status bar,
+platform-neutral, so the Mac app can implement it with `WKWebView` and
+the same `neoplex.nvim`.
 
 ## Platform notes that change the design
 
@@ -642,6 +846,30 @@ once the WSL relay is solid: it is the same transport with another
 launcher. *Exit:* the M4b exit test against a Linux host over SSH from a
 window whose server is `nvim.exe`.
 
+### Phase WG: web views
+
+Needs multigrid (W9) for window positions and the chrome protocol
+(W12) for `neoplex.nvim`.
+
+**W15. Browser view and `gx` (M).** The WebView2 host over an nvim
+window, the `neoplex://browser/N` buffer, focus moving between page and
+nvim, `:Browse` and friends, the `vim.ui.open` override, the pushed
+`b:neoplex_*` variables and `User NeoplexBrowse`, the pulled `get`
+requests with `:BrowseRead`, `:BrowseYank` and `:BrowseLinks`, and the
+context menu item. *Exit:* `gx` on a URL in a WSL buffer opens it in a
+split; `:BrowseRead` on that page gives Markdown in a buffer; a
+statusline showing `b:neoplex_title` updates as you click around; a
+terminal `--remote-ui` on the same server still opens the system
+browser; `:restart` brings the split back with its page.
+
+**W16. Markdown tabs (L).** CodeMirror 6 in the shared host, the
+buffer-attached render, keys to nvim with cursor, mode and selection
+from `neoplex.nvim`, mouse mapping, highlight groups as theme, images on
+all three hosts, and the Notepad-style editing option. *Exit:* a day of
+writing docs in the formatted view; `git diff` after editing shows only
+the intended changes (no re-serialized Markdown); undo, `.` and a macro
+work there as in the grid.
+
 ## Risks
 
 | Risk | Why it matters | Mitigation |
@@ -653,6 +881,8 @@ window whose server is `nvim.exe`.
 | `:restart`/`:connect` differences on `nvim.exe` | Hard requirement 1 | Verify on Windows nightly at the start of W4b; file upstream bugs early |
 | Fractional DPI rendering | Blurry or uneven cells | Snap metrics; pixel tests at four scales |
 | Old system ConPTY garbles `:terminal` | `:terminal` is a daily tool in a GUI | Ship a newer ConPTY and put it on nvim's `PATH`; health check and fix button in settings |
+| Web views over the grid | Floats or the cursor hidden under a page; focus fights between WebView2 and the grid; memory per WebView2 | Only after multigrid, so floats are separate surfaces; one shared WebView2 environment; views created lazily and suspended (`TrySuspendAsync`) when hidden |
+| Page content reaching nvim | A page could try to inject commands | No host objects, origin-checked messages from Neoplex's own pages only, page data set through the API as values, never built into Ex commands |
 | Maintenance load | Two native apps for one person | Port only once the Mac milestone is done; keep the Windows app a follower, not a co-lead |
 
 ## Open questions
@@ -674,3 +904,8 @@ window whose server is `nvim.exe`.
 | WQ13 | Show Notepad's menu bar row by default? | W8 | Yes, as Notepad does, with a View option to hide it. The server switcher and gear move into the title bar when it is hidden. |
 | WQ14 | How does native nvim get a newer ConPTY? | W2 | Bundle `Microsoft.Windows.Console.ConPTY`'s files in the MSIX and prepend their directory to nvim's `PATH`; install next to `nvim.exe` only on request. Confirm the `PATH` route works before relying on it. |
 | WQ15 | SSH: own Ssh host, and should Neoplex take over `:connect ssh://` on `nvim.exe`? | after W5 | Yes to an Ssh host run by Neoplex with the shared relay (WSL stays on the `wsl.exe` relay by default). Don't intercept `:connect ssh://` at first; the switcher and `--server ssh://…` use the Ssh host. Revisit if nvim adds Win32-OpenSSH support. |
+| WQ16 | Markdown view: keys to nvim, or Notepad-style editing? | W16 | Keys to nvim by default (vim works on formatted text); Notepad-style editing as a per-view option for people who don't want modal editing there. |
+| WQ17 | Browser as an nvim window, or a pane outside nvim's layout? | W15 | An nvim window with a `neoplex://browser/N` buffer: tabs stay tabpages, and layout, `:q` and sessions come for free. A docked pane outside the layout only if splits prove awkward. |
+| WQ18 | What does `gx` open by default? | W15 | The browser view for http(s) and local `.html`; `gX` (if free) for the system browser; `g:neoplex_gx = 'system'` swaps them. |
+| WQ19 | WebView2 profile and privacy | W15 | One persistent profile per Windows user; an InPrivate window option; no sync with Edge's profile. |
+| WQ20 | `localhost` URLs from an SSH server | W15, after the Ssh host | Offer to forward the port through Neoplex's Ssh host and rewrite the URL; never forward without asking. |

@@ -1,7 +1,7 @@
 # Proposal: Neoplex for Windows (WinUI 3, C#, WSL)
 
 Status: **draft for discussion.** Nothing here is decided until it is
-recorded in the open questions at the end (W1–W12). Work starts once the
+recorded in the open questions at the end (WQ1–WQ13). Work starts once the
 Mac app has passed its Phase E gate (M13, "default editor for a week");
 the prep in [Phase W0](#phase-w0-prep-on-the-mac-side) starts earlier,
 because it is cheap now and expensive later.
@@ -13,7 +13,9 @@ the Mac app ([roadmap](roadmap.md#hard-requirements)): `:restart`,
 `:connect` and `:detach` that always work, a native tab bar and server
 switcher in the chrome, and a native status bar with a Lua API. It
 should feel like a Windows app (Mica, snap layouts, jump lists, Explorer
-integration), not a Mac app in a Windows frame.
+integration), not a Mac app in a Windows frame. The design touch point
+is **Windows 11 Notepad** (see [Look and feel](#look-and-feel-windows-11-notepad)),
+the way Rex is for the Mac.
 
 One thing is new: **WSL is a first-class place to run nvim.** Most people
 who edit code on Windows with Neovim run it in WSL, and today that means
@@ -133,7 +135,7 @@ editor. So:
   transport: `NvimSession` sees a `Stream` either way.
 - **TCP** (`nvim --listen 127.0.0.1:<port>` with WSL's localhost
   forwarding or mirrored networking) is available as an explicit opt-in
-  for people who want it, never the default (open question W7).
+  for people who want it, never the default (open question WQ7).
 - **Detach and reattach.** A detached server keeps the distro alive.
   `wsl --shutdown` or a Windows restart ends it; discovery just stops
   listing it. A dropped relay looks like a lost socket, and the "is the
@@ -164,6 +166,71 @@ the screen-layout query, the OSC status handler, discovery, and now the
 relay) moves into shared files under `lua/` (see W0), so the Mac and
 Windows apps inject the same, versioned code.
 
+## Look and feel: Windows 11 Notepad
+
+On the Mac, Rex is the touch point ([design/rex.md](design/rex.md)). On
+Windows it is **the Windows 11 Notepad app**: tabs in the title bar, a
+Mica backdrop behind the chrome, an opaque editing surface, a one-line
+status bar, and a full-page settings view. It is the editor every
+Windows 11 user already knows, built with the same WinUI and Fluent
+pieces Neoplex will use, so matching it costs little and makes Neoplex
+look like it belongs.
+
+What to take from it:
+
+- **Title bar with tabs.** The tab strip sits in the title bar, on the
+  Mica backdrop, with a **+** button after the last tab and Windows' own
+  caption buttons on the right. The selected tab joins the content
+  surface below it, as in Notepad (the WinUI `TabView` look). These are
+  nvim's tabpages (M11, hard requirement 2). The vertical tab bar the
+  hard requirement also asks for has no Notepad counterpart; style it as
+  a Fluent pane on the left with the same tab items, like Edge's vertical
+  tabs.
+- **Menu bar row.** Under the tabs, Notepad's compact File, Edit, View
+  menu bar, with a settings gear at the far right. Items run nvim
+  commands (`:w`, `:e`, `<Cmd>…`) rather than doing anything themselves,
+  and the row can be hidden (open question WQ13). The server switcher
+  lives at the right end of this row, next to the gear, as a dropdown
+  showing the current server and its host (hard requirement 3).
+- **Editing surface.** The grid sits on an opaque layer above the Mica
+  backdrop, with rounded top corners where it meets the tab strip, as
+  Notepad's text area does. Only the chrome shows Mica. This also keeps
+  ClearType available by default (see Text rendering below).
+- **Status bar.** Notepad's single row at the bottom, small text in
+  separated segments: position (Ln, Col), selection, zoom, line endings,
+  encoding. In Neoplex the segments come from nvim and from the M12
+  status bar protocol, so `neoplex.nvim` and user config fill the same
+  slots Notepad uses for its fixed fields. Defaults that mirror Notepad's:
+  `Ln 12, Col 4`, the mode, zoom (text size from ⌘+/⌘− on the Mac,
+  Ctrl+Shift+= here), `fileformat` shown as `Windows (CRLF)` or
+  `Unix (LF)`, and `fileencoding` as `UTF-8`.
+- **Settings.** A full page inside the window, not a dialog, laid out
+  like Notepad's: Fluent setting cards and expanders for app theme, font
+  (family, style, size, with a live preview), backdrop, keyboard, and
+  the WSL host. A back arrow returns to the editor.
+- **Typography and controls.** Segoe UI Variable for the chrome, Fluent
+  icons (Segoe Fluent Icons), WinUI's default control styles, rounded
+  corners, and the system accent color for focus and selection in the
+  chrome. No custom-drawn controls where a WinUI one exists.
+- **Theme.** Notepad follows the system's light or dark mode. Neoplex
+  picks light or dark chrome from nvim's `background`, so a dark
+  colorscheme gets dark chrome; the "Follow system" choice in settings
+  sets nvim's `background` instead. Tinting the chrome from the
+  colorscheme (`ChromePalette`) stays available but is off by default,
+  since Notepad's chrome is neutral.
+- **Find and replace.** nvim's `/` and `:s` stay as they are. A
+  Notepad-style find flyout (Ctrl+F in the menu) is a later option that
+  types into nvim's cmdline, not a parallel search.
+
+What not to take: Notepad's single-document model (Neoplex windows are
+nvim servers with splits and buffers), and its formatting toolbar and
+other features that duplicate what nvim does.
+
+Before W8, capture Notepad the way Rex was captured: screenshots in
+light and dark, and measurements of the title bar, tab, menu row and
+status bar heights, paddings and corner radii at 100% and 150%, in
+`docs/design/notepad.md`.
+
 ## Platform notes that change the design
 
 - **Fractional scaling.** Windows runs at 125%, 150%, 175% as often as
@@ -171,10 +238,10 @@ Windows apps inject the same, versioned code.
   the glyph atlas rasterized at the real scale. Pixel tests run at 1.0,
   1.25, 1.5 and 2.0. Per-monitor DPI v2; moving a window between monitors
   re-rasterizes and sends a new grid size if the cell count changes.
-- **Text rendering.** ClearType needs an opaque background. Under a
-  transparent or Mica window, glyphs must be grayscale-antialiased. Make
-  it a deliberate setting: ClearType when the grid is opaque (the
-  default), grayscale when the transparency slider is below 100%.
+- **Text rendering.** ClearType needs an opaque background. Following
+  Notepad, the grid is opaque by default and Mica shows only in the
+  chrome, so ClearType is the default. If the transparency slider goes
+  below 100%, glyphs switch to grayscale antialiasing.
 - **Keyboard.** There is no Cmd key, so the Mac's "⌘ belongs to the app,
   everything else to nvim" rule needs a Windows answer (open question
   W5). Recommended: every Ctrl and Alt chord goes to nvim; the app keeps a
@@ -190,11 +257,11 @@ Windows apps inject the same, versioned code.
 - **Title bar.** `ExtendsContentIntoTitleBar` with the tab bar in the
   caption area, `InputNonClientPointerSource` for drag regions, and
   Windows' own caption buttons (so snap layouts on hover keep working).
-  This is where Rex's toolbar look meets Windows conventions; follow
-  Windows for the window controls, Rex for everything inside.
-- **Backdrops.** Rex's Glass maps to Mica Alt (or Desktop Acrylic when
-  the transparency slider is below 100%); Classic maps to a solid fill.
-  `ChromePalette`'s tinting math ports as is.
+  Laid out like Notepad's title bar (see Look and feel).
+- **Backdrops.** Mica behind the chrome, as in Notepad, is the default;
+  Mica Alt and a solid fill are options, and Desktop Acrylic is used
+  when the transparency slider is below 100%. `ChromePalette`'s math
+  ports as is, for the optional tint.
 
 ## Conformance: one spec, two implementations
 
@@ -333,17 +400,25 @@ the D2D reference at four scales with the Mac's thresholds; a
 design to read first. *Exit:* the M7 exit test, plus no tearing or
 stale pixels while resizing.
 
-**W8. Window polish (M).** Mica Alt and Acrylic backdrops, the
-transparency menu (with the ClearType/grayscale switch), title bar with
-caption buttons, chrome palette, cursor animation, dark and light
-following the system. *Exit:* side by side with the Mac screenshot, it is
-clearly the same app, and clearly a Windows one.
+**W8. Window polish (M).** The Notepad look from
+`docs/design/notepad.md`: Mica behind the title bar and menu row, the
+opaque editing surface with its rounded top corners, the menu bar row
+with the gear, the Notepad-style status bar with fixed default segments
+(the pluggable version comes in W12), light and dark chrome from nvim's
+`background`, the transparency option (with the ClearType/grayscale
+switch), and cursor animation. *Exit:* side by side with Notepad at the
+same size, scale and theme, the title bar, menu row, status bar and
+surface match in height, spacing and color; a Windows user would take
+it for an inbox app.
 
 ### Phase WD: native UI
 
 **W9–W12.** Multigrid, smooth scrolling, pane chrome, `ext_popupmenu`,
-`ext_cmdline`, `ext_messages`, the tab bar in the title bar, the status
-bar and `neoplex.nvim`. Each is a port of a finished Mac milestone with
+`ext_cmdline`, `ext_messages`, the tab bar in the title bar (Notepad's
+tabs, plus the vertical variant), the status bar in Notepad's style
+with segments from `neoplex.nvim`, and pane chrome restyled with Fluent
+tokens (Notepad has no splits, so Rex's pane ideas carry over in
+Windows colors, corners and type). Each is a port of a finished Mac milestone with
 the same exit test and the shared fixtures, so they go faster than the
 Mac versions did. XAML does the chrome; the grid stays on the swap
 chain. Sized L as a phase.
@@ -352,8 +427,9 @@ chain. Sized L as a phase.
 
 **W13.** Split like M13:
 
-- **W13a. Menus and settings:** a settings page in WinUI style; the
-  same options as the Mac.
+- **W13a. Menus and settings:** the full-page settings view in
+  Notepad's layout, with the same options as the Mac plus the WSL host;
+  the menu bar row's full contents.
 - **W13b. Documents and shell:** file associations, "Open with Neoplex"
   in Explorer's menu (including inside `\\wsl.localhost`), a `neoplex`
   command through an app execution alias, single instance with
@@ -363,7 +439,7 @@ chain. Sized L as a phase.
   New Window, New Window in a distro.
 - **W13d. Distribution:** MSIX, signed (Azure Trusted Signing or an OV
   certificate), a winget manifest, updates through App Installer or
-  Velopack (open question W9). Set up signing during Phase WA, as on the
+  Velopack (open question WQ9). Set up signing during Phase WA, as on the
   Mac.
 - **W13e. Accessibility:** the grid exposed to Narrator through UI
   Automation's TextPattern.
@@ -395,15 +471,16 @@ with one worktree native and one in WSL.
 
 | # | Question | Blocks | Recommendation |
 |---|----------|--------|----------------|
-| W1 | Minimum Windows version | W2 | Windows 11 22H2+. Windows 10 is out of support, and Mica and the title-bar APIs are Windows 11. |
-| W2 | .NET version and AOT | W1 | .NET 10 (LTS). Try NativeAOT for startup time once W2 runs; keep it optional. |
-| W3 | Own msgpack codec or MessagePack-CSharp? | W1 | Own codec on the library's low-level reader/writer, mirroring the Mac decision (#4) and keeping replay under our control. |
-| W4 | Win2D or raw Direct2D for the reference renderer? | W2 | Vortice (raw D2D/DWrite), since W7 needs the same DirectWrite objects for the atlas; Win2D only if it saves real time in W2. |
-| W5 | App shortcut policy without a Cmd key | W3 | All Ctrl and Alt chords to nvim; a short remappable Ctrl+Shift set for the app. |
-| W6 | Default host on first run | W5 | Ask once; remember; per-window and per-workspace override. |
-| W7 | Allow TCP to WSL servers? | W5 | Opt-in only, bound to 127.0.0.1, with a warning that it is unauthenticated. |
-| W8 | Bundle `nvim.exe`? | W2, W13d | No, as on the Mac (#3): find it. Offer `winget install Neovim.Neovim` when it is missing. Never install nvim into a distro. |
-| W9 | Packaging and updates | W13d | MSIX (needed for the modern Explorer menu and the execution alias) + winget; Velopack only if MSIX updates prove painful. |
-| W10 | WSL1 support | W5 | Works through the same relay; test it, don't optimize for it. |
-| W11 | One repo or two? | W0 | One repo (layout above). |
-| W12 | Does the Windows app track the Mac app's versions? | W13d | Same protocol version for `neoplex.nvim` and the chrome protocol; independent app versions. |
+| WQ1 | Minimum Windows version | W2 | Windows 11 22H2+. Windows 10 is out of support, and Mica and the title-bar APIs are Windows 11. |
+| WQ2 | .NET version and AOT | W1 | .NET 10 (LTS). Try NativeAOT for startup time once W2 runs; keep it optional. |
+| WQ3 | Own msgpack codec or MessagePack-CSharp? | W1 | Own codec on the library's low-level reader/writer, mirroring the Mac decision (#4) and keeping replay under our control. |
+| WQ4 | Win2D or raw Direct2D for the reference renderer? | W2 | Vortice (raw D2D/DWrite), since W7 needs the same DirectWrite objects for the atlas; Win2D only if it saves real time in W2. |
+| WQ5 | App shortcut policy without a Cmd key | W3 | All Ctrl and Alt chords to nvim; a short remappable Ctrl+Shift set for the app. |
+| WQ6 | Default host on first run | W5 | Ask once; remember; per-window and per-workspace override. |
+| WQ7 | Allow TCP to WSL servers? | W5 | Opt-in only, bound to 127.0.0.1, with a warning that it is unauthenticated. |
+| WQ8 | Bundle `nvim.exe`? | W2, W13d | No, as on the Mac (#3): find it. Offer `winget install Neovim.Neovim` when it is missing. Never install nvim into a distro. |
+| WQ9 | Packaging and updates | W13d | MSIX (needed for the modern Explorer menu and the execution alias) + winget; Velopack only if MSIX updates prove painful. |
+| WQ10 | WSL1 support | W5 | Works through the same relay; test it, don't optimize for it. |
+| WQ11 | One repo or two? | W0 | One repo (layout above). |
+| WQ12 | Does the Windows app track the Mac app's versions? | W13d | Same protocol version for `neoplex.nvim` and the chrome protocol; independent app versions. |
+| WQ13 | Show Notepad's menu bar row by default? | W8 | Yes, as Notepad does, with a View option to hide it. The server switcher and gear move into the title bar when it is hidden. |

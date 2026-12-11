@@ -1,7 +1,7 @@
 # Proposal: Neoplex for Windows (WinUI 3, C#, WSL)
 
 Status: **draft for discussion.** Nothing here is decided until it is
-recorded in the open questions at the end (WQ1–WQ14). Work starts once the
+recorded in the open questions at the end (WQ1–WQ15). Work starts once the
 Mac app has passed its Phase E gate (M13, "default editor for a week");
 the prep in [Phase W0](#phase-w0-prep-on-the-mac-side) starts earlier,
 because it is cheap now and expensive later.
@@ -112,7 +112,7 @@ address carries where it lives.
 |------|----------------|------------------------|-----------|
 | Native (`nvim.exe`) | `nvim --embed`, stdio pipes | named pipe `\\.\pipe\nvim.<pid>.0`, or `host:port` | `serverlist({info = true})`; without a server, enumerate `\\.\pipe\` for `nvim*` and probe |
 | WSL distro | `wsl.exe -d <distro> --cd <dir> -- <login shell> -lc 'exec nvim --embed'` | **relay**: `wsl.exe -d <distro> -- nvim --clean --headless -l relay.lua <socket>` (stdio ↔ Unix socket) | `serverlist({info = true})`; without a server, run `discover.lua` headless in the distro |
-| SSH | nvim's own `:connect ssh://` | the address the `connect` event gives | SSH hosts from `~/.ssh/config` (Windows OpenSSH) |
+| SSH | from a WSL server: nvim's own `:connect ssh://`; from `nvim.exe`: not supported by nvim (see [SSH](#ssh-for-wsl-and-for-remote-hosts)) | the address the `connect` event gives (inside the server that owns the tunnel) | SSH hosts from `~/.ssh/config` (Windows OpenSSH) |
 
 Addresses are written with their host, e.g. `wsl://Ubuntu/run/user/1000/nvim.4242.0`,
 so a `restart` or `connect` event from a WSL server (which names a Linux
@@ -133,6 +133,7 @@ ways across that do exist, and why the relay below is the default:
 | **TCP over localhost** (`nvim --listen 127.0.0.1:<port>`, reached through WSL's localhost forwarding or mirrored networking) | Yes | nvim's RPC has no authentication or token. A Unix socket sits in nvim's 0700 run directory, so only your user can connect; a loopback port is open to every local user and process. On a single-user machine that difference is modest (malware running as you can already do anything), but it is real on shared ones. The bigger problem is fit: `serverlist()`, bare `:connect`, the run-directory scan and probably the server `:restart` starts all use nvim's default Unix addresses, so TCP alone would leave the `restart` event pointing at an address Windows can't reach (to verify, below). |
 | **Hyper-V sockets** (`AF_HYPERV` on Windows, `AF_VSOCK` in the VM), the channel `wsl.exe` and Docker Desktop use | Yes, at the platform level | nvim cannot listen on vsock, so a relay inside the distro is needed anyway. The Windows side also needs the VM's ID and a service GUID registered under HKLM, which needs admin rights. |
 | **AF_UNIX interop** | WSL1 only | Not available on WSL2. |
+| **SSH** to an `sshd` in the distro (over WSL's localhost forwarding), carrying `nvim --embed` or the relay | Yes, once `sshd` is set up | Authenticated, and the same path as a real remote host, but needs `sshd`, keys and a port in every distro, and cannot boot a stopped distro. See [SSH](#ssh-for-wsl-and-for-remote-hosts). |
 | **Relay over `wsl.exe` stdio** | Yes | The default: it reuses a channel Windows already sets up and protects, needs no admin rights, ports or installs, and keeps nvim's own addresses working. The same pattern as the `npiperelay` ssh-agent bridges, in the other direction. |
 
 So:
@@ -183,6 +184,68 @@ So:
 - **Default host.** First run asks: "Run Neovim in Windows or in WSL
   (Ubuntu)?", remembered as the default, overridable per window
   (New Window ▸ Ubuntu) and per workspace.
+
+### SSH, for WSL and for remote hosts
+
+SSH into the distro is a reasonable alternative to the `wsl.exe` relay,
+and worth designing for because the code is almost the same.
+
+**Neovim's own `:connect ssh://` doesn't fit WSL.** Neovim 0.13's
+`remote-ssh` (`:help remote-ssh`) needs `ControlMaster` multiplexing,
+which Win32-OpenSSH lacks, so nvim says it is not supported from
+`nvim.exe` at all. It also runs the remote nvim as
+`NVIM_APPNAME=nvim-remote` and overwrites `~/.config/nvim-remote/` with a
+copy of the *local* config. That is right for a server you visit, and
+wrong for a distro where the user already keeps their real config.
+
+**Neoplex running `ssh` itself does fit.** The relay design doesn't care
+what launches it. The Wsl host starts processes through
+`wsl.exe -d <distro> --`; an Ssh host would start the same commands
+through `ssh -T -o BatchMode=yes <host> --`:
+
+- start a server: `ssh … <login shell> -lc 'exec nvim --embed'`, stdio
+  as now;
+- reach a running one: `ssh … nvim --clean --headless -l relay.lua
+  <socket>`, the same relay;
+- discovery: `discover.lua` headless over the same channel.
+
+One process per connection means no multiplexing is needed, so
+Win32-OpenSSH works; the cost is a full handshake per connection (to
+measure; it matters for the switcher's probes, which should reuse one
+discovery run instead of one connection per server). WSL over SSH is
+then just a host in `~/.ssh/config`, e.g. `Host ubuntu-wsl` →
+`localhost:2222`, and needs no WSL-specific code.
+
+| | `wsl.exe` relay | SSH |
+|--|--|--|
+| Setup in the distro | none | `openssh-server`, a port other than Windows' own `sshd` on 22, `ListenAddress 127.0.0.1` (with mirrored networking, `sshd` is otherwise on the LAN), a key in `authorized_keys`, and `sshd` started on boot (systemd) |
+| Starting a stopped distro | yes, `wsl.exe` boots the VM | no: something must run `wsl.exe` first, and keep the distro alive (to verify: whether an `sshd` session alone stops WSL's idle shutdown) |
+| Who can connect | your Windows user (it's your `wsl.exe`) | anyone with the key, on a port every local process can reach |
+| Login environment | run the login shell explicitly | the same (`ssh host cmd` runs a non-login shell) |
+| Latency and throughput | Hyper-V socket inside `wsl.exe` | TCP over the WSL network plus encryption; measure both in W5 |
+| Reach beyond WSL | none | Linux VMs, servers, dev containers, Dev Box: the same code |
+| Clipboard, paths, `:restart` routing | through the host-qualified address | the same, with `ssh://<host>/…` addresses |
+
+**So:**
+
+- **WSL default stays the `wsl.exe` relay:** zero setup and it can boot
+  the distro. SSH needs both a running distro and a server inside it,
+  which is exactly what first-run should not ask a WSL user to build.
+- **Build the Ssh host as Neoplex-run `ssh` with the shared relay**, not
+  as a wrapper around nvim's `:connect ssh://`. That gives `nvim.exe`
+  users remote hosts at all, which nvim alone can't on Windows. A user
+  who prefers SSH for a distro (e.g. they already run `sshd` there, or
+  want one setup for WSL and their Linux box) points an SSH host at it;
+  the app lists it next to the distro, with a note if both name the
+  same distro.
+- **`:connect ssh://` still works from a WSL server.** There `ssh` is
+  Linux OpenSSH with `ControlMaster`, and the tunnel's local socket is in
+  the distro, which the relay reaches. Neoplex doesn't intercept it; the
+  `connect` event's address is routed back through the distro like any
+  other.
+- **Typed `:connect ssh://` on `nvim.exe`** fails in nvim with its own
+  error. Whether Neoplex should catch the `connect` request and run it
+  through its Ssh host instead is open question WQ15.
 
 The Lua that both apps send (the attach script, the clipboard provider,
 the screen-layout query, the OSC status handler, discovery, and now the
@@ -475,8 +538,10 @@ between a 100% and a 150% monitor.
 the host-qualified address model, `NvimSession` ported with its M4b
 rules (retry the new socket, `nvim_chan_set`, keep the old frame until
 the first flush, detach vs crash), and the minimal switcher. Check what
-`:restart` and `:connect ssh://` do on `nvim.exe` (named pipes,
-`stdpath('run')`) before porting assumptions. *Exit:* the M4b exit test
+`:restart` does on `nvim.exe` (named pipes, `stdpath('run')`) before
+porting assumptions; `:connect ssh://` is not supported there by nvim
+(Win32-OpenSSH has no `ControlMaster`), see
+[SSH](#ssh-for-wsl-and-for-remote-hosts). *Exit:* the M4b exit test
 on `nvim.exe`.
 
 > **Gate WA:** Neoplex is your Windows editor for a day, with nvim.exe.
@@ -489,7 +554,8 @@ the Lua relay, host-qualified addresses, `restart`/`connect` routed back
 through the relay, discovery per distro, path translation for Explorer
 and drag and drop, the "Starting Ubuntu…" state, first-run host choice,
 and the clipboard through WSL. Measure keystroke-to-flush latency
-through the relay against `nvim.exe`; the budget is under 2 ms added at
+through the relay against `nvim.exe`, and through SSH to the same distro
+for comparison; the budget is under 2 ms added at
 the median. *Exit:* the M4b exit test against an nvim in Ubuntu;
 `:restart` ten times there; `:detach`, close Neoplex, reopen from the
 switcher, same session; `"+y` in WSL pastes into Notepad; a terminal
@@ -570,6 +636,12 @@ prefers asking nvim, which makes it host-neutral), recents in the jump
 list, the sidebar grouped by host then repo. *Exit:* the M14 exit test,
 with one worktree native and one in WSL.
 
+The **Ssh host** (Neoplex-run `ssh` with the shared relay, see
+[SSH](#ssh-for-wsl-and-for-remote-hosts)) lands between W5 and W14,
+once the WSL relay is solid: it is the same transport with another
+launcher. *Exit:* the M4b exit test against a Linux host over SSH from a
+window whose server is `nvim.exe`.
+
 ## Risks
 
 | Risk | Why it matters | Mitigation |
@@ -601,3 +673,4 @@ with one worktree native and one in WSL.
 | WQ12 | Does the Windows app track the Mac app's versions? | W13d | Same protocol version for `neoplex.nvim` and the chrome protocol; independent app versions. |
 | WQ13 | Show Notepad's menu bar row by default? | W8 | Yes, as Notepad does, with a View option to hide it. The server switcher and gear move into the title bar when it is hidden. |
 | WQ14 | How does native nvim get a newer ConPTY? | W2 | Bundle `Microsoft.Windows.Console.ConPTY`'s files in the MSIX and prepend their directory to nvim's `PATH`; install next to `nvim.exe` only on request. Confirm the `PATH` route works before relying on it. |
+| WQ15 | SSH: own Ssh host, and should Neoplex take over `:connect ssh://` on `nvim.exe`? | after W5 | Yes to an Ssh host run by Neoplex with the shared relay (WSL stays on the `wsl.exe` relay by default). Don't intercept `:connect ssh://` at first; the switcher and `--server ssh://…` use the Ssh host. Revisit if nvim adds Win32-OpenSSH support. |

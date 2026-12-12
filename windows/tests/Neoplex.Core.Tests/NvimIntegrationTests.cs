@@ -23,7 +23,7 @@ public class NvimIntegrationTests
         });
         var model = new UiModel();
         var flushed = new SemaphoreSlim(0);
-        var closed = new TaskCompletionSource<int?>();
+        var closed = new TaskCompletionSource<Disconnect>();
         client.Redraw += batch =>
         {
             model.Apply(batch);
@@ -49,7 +49,7 @@ public class NvimIntegrationTests
         client.Command("qa!");
         var finished = await Task.WhenAny(closed.Task, Task.Delay(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken));
         Assert.Same(closed.Task, finished);
-        Assert.Equal(0, await closed.Task);
+        Assert.Equal(new Disconnect.Exited(0), await closed.Task);
     }
 
     /// <summary>Dropped files are edited with :drop, even with awkward names.</summary>

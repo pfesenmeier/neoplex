@@ -33,8 +33,16 @@ The first slice of W1 and W2:
 - **neoplex-replay**: prints the snapshot a recording ends with, or with
   `--sent`, what the UI sent to nvim.
 
-Not yet: font lookup by full name (`guifont=JetBrains_Mono_Bold`), IME, the clipboard, `:restart`/`:connect`/`:detach`, sockets and
-named pipes, WSL, the Direct3D renderer, the Notepad-style chrome. See
+`:restart`, `:connect` and `:detach` (W4b): a window follows nvim to the
+new server over its named pipe or TCP address, `--server <addr>` attaches
+to a running server, and Ctrl+Shift+O lists the servers to switch to.
+
+WSL (W5, in progress): `--wsl <distro>` runs the distro's own nvim
+(found through your login shell) and `--server wsl://<distro>/<socket>`
+attaches to one already running there. `:restart` and `:detach` work
+through it.
+
+Not yet: font lookup by full name (`guifont=JetBrains_Mono_Bold`), WSL in the switcher, the Direct3D renderer, the Notepad-style chrome. See
 the roadmap in docs/windows.md.
 
 The renderer is Win2D for now, which docs/windows.md (WQ4) allows for W2;

@@ -171,6 +171,17 @@ public sealed class RpcConnection : IDisposable
         Closed?.Invoke(error);
     }
 
+    /// <summary>
+    /// Ends the connection now, without waiting for the reader thread: a
+    /// read on an anonymous pipe doesn't wake when the pipe is closed under
+    /// it. The reader stops by itself once the other end goes away.
+    /// </summary>
+    public void Abandon()
+    {
+        Close(null);
+        Dispose();
+    }
+
     public void Dispose()
     {
         try { _output.Dispose(); } catch { }

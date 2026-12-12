@@ -13,6 +13,7 @@ public static class LuaScripts
     public static string Open => Source("open");
     public static string ScreenLayout => Source("screen_layout");
     public static string ServerList => Source("server_list");
+    public static string Relay => Source("relay");
 
     /// <summary>The names of every embedded script, without ".lua".</summary>
     public static IEnumerable<string> Names =>

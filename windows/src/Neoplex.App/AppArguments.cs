@@ -1,14 +1,19 @@
 namespace Neoplex.App;
 
 /// <summary>
-/// Command line: <c>Neoplex [--nvim path] [--record file.nvrec] [--allow-old-nvim] [files...]</c>.
-/// The same flags as the Mac app where they exist there.
+/// Command line: <c>Neoplex [--nvim path] [--wsl distro] [--server address] [--record file.nvrec] [--allow-old-nvim] [files...]</c>.
+/// The same flags as the Mac app where they exist there. --server attaches to a running
+/// server instead of starting one; closing that window detaches and leaves it running.
+/// --wsl starts nvim in a WSL distro (its login shell's nvim) instead of nvim.exe.
 /// </summary>
-public sealed record AppArguments(string? Nvim, string? RecordPath, bool AllowOldNvim, IReadOnlyList<string> Files)
+public sealed record AppArguments(string? Nvim, string? Server, string? RecordPath, bool AllowOldNvim, IReadOnlyList<string> Files)
 {
+    /// <summary>The WSL distro to start nvim in, from --wsl.</summary>
+    public string? Distro { get; init; }
+
     public static AppArguments Parse(string[] args)
     {
-        string? nvim = null, record = null;
+        string? nvim = null, server = null, record = null, distro = null;
         bool allowOld = false;
         var files = new List<string>();
         for (int i = 0; i < args.Length; i++)
@@ -16,13 +21,15 @@ public sealed record AppArguments(string? Nvim, string? RecordPath, bool AllowOl
             switch (args[i])
             {
                 case "--nvim" when i + 1 < args.Length: nvim = args[++i]; break;
+                case "--server" when i + 1 < args.Length: server = args[++i]; break;
+                case "--wsl" when i + 1 < args.Length: distro = args[++i]; break;
                 case "--record" when i + 1 < args.Length: record = args[++i]; break;
                 case "--allow-old-nvim": allowOld = true; break;
                 case "--": files.AddRange(args[(i + 1)..]); i = args.Length; break;
                 default: files.Add(args[i]); break;
             }
         }
-        return new AppArguments(nvim, record, allowOld, files);
+        return new AppArguments(nvim, server, record, allowOld, files) { Distro = distro };
     }
 }
 

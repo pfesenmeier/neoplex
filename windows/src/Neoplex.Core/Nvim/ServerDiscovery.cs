@@ -1,0 +1,146 @@
+using Neoplex.Core.MsgPack;
+using Neoplex.Core.Rpc;
+
+namespace Neoplex.Core.Nvim;
+
+/// <summary>A server the switcher can attach to: a local nvim, or an SSH host.</summary>
+/// <param name="Address">What :connect takes: a pipe, host:port, or ssh://host.</param>
+/// <param name="Active"><c>v:useractive</c>: nanoseconds since the epoch of the last key a UI sent, or 0 for none yet.</param>
+/// <param name="IsCurrent">The server this window is attached to.</param>
+public sealed record KnownServer(string Address, int? Pid = null, long Active = 0, bool IsCurrent = false)
+{
+    public bool IsSsh => Address.StartsWith("ssh://", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>A short label: the pipe's name, or the SSH address.</summary>
+    public string Name => IsSsh ? Address : NvimAddress.Parse(Address).Name;
+}
+
+/// <summary>
+/// Finds the servers :connect would offer, for the switcher (open question 15).
+/// With a server attached, it asks that server (<c>serverlist({info = true})</c>
+/// probes its peers, and nvim knows the SSH hosts). Without one, it lists
+/// <c>\\.\pipe\</c> for nvim's pipes, probes each, and reads ~/.ssh/config.
+/// </summary>
+public static class ServerDiscovery
+{
+    /// <summary>The known servers, the current one first, then most recently active, then SSH hosts.</summary>
+    public static async Task<List<KnownServer>> ListAsync(NvimClient? client)
+    {
+        if (client is not null)
+        {
+            try
+            {
+                var result = await client.Rpc.RequestAsync("nvim_exec_lua", LuaScripts.ServerList, MsgPackValue.EmptyArray)
+                    .WaitAsync(TimeSpan.FromSeconds(2));
+                return Parse(result[0] ?? MsgPackValue.EmptyArray, result[1] ?? MsgPackValue.EmptyArray);
+            }
+            catch (Exception e) when (e is RpcException or TimeoutException or InvalidOperationException) { }
+        }
+        var servers = await ScanAsync();
+        var config = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".ssh", "config");
+        string text = "";
+        try { text = File.ReadAllText(config); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        servers.AddRange(SshHosts(text).Select(h => new KnownServer("ssh://" + h)));
+        return servers;
+    }
+
+    /// <summary>Reads <c>serverlist({info = true})</c> and the SSH host list.</summary>
+    public static List<KnownServer> Parse(MsgPackValue serverList, MsgPackValue sshHosts)
+    {
+        var servers = new List<KnownServer>();
+        var seenPids = new Dictionary<int, int>();
+        foreach (var item in serverList.ArrayValue ?? [])
+        {
+            if (item["addr"]?.StringValue is not string address) continue;
+            int? pid = item["pid"]?.IntValue;
+            var server = new KnownServer(address, pid, item["active"]?.Int64Value ?? 0, item["own"]?.BoolValue ?? false);
+            // A server with several addresses is listed once.
+            if (pid is int p && seenPids.TryGetValue(p, out int index))
+            {
+                if (server.IsCurrent) servers[index] = servers[index] with { IsCurrent = true };
+                continue;
+            }
+            if (pid is int q) seenPids[q] = servers.Count;
+            servers.Add(server);
+        }
+        var hosts = (sshHosts.ArrayValue ?? []).Select(h => h.StringValue).OfType<string>();
+        return [.. Sorted(servers), .. hosts.Select(h => new KnownServer("ssh://" + h))];
+    }
+
+    /// <summary>The current server first, then by last activity, keeping the given order for ties.</summary>
+    public static List<KnownServer> Sorted(IEnumerable<KnownServer> servers) =>
+        servers.Select((s, i) => (s, i))
+            .OrderByDescending(x => x.s.IsCurrent)
+            .ThenByDescending(x => x.s.Active)
+            .ThenBy(x => x.i)
+            .Select(x => x.s)
+            .ToList();
+
+    /// <summary>Host names from an ssh config: Host patterns without wildcards or negation.</summary>
+    public static List<string> SshHosts(string config)
+    {
+        var hosts = new List<string>();
+        foreach (var line in config.Split('\n'))
+        {
+            var words = line.Split([' ', '\t', '=', '\r'], StringSplitOptions.RemoveEmptyEntries);
+            if (words.Length == 0 || !words[0].Equals("host", StringComparison.OrdinalIgnoreCase)) continue;
+            foreach (var pattern in words.Skip(1))
+            {
+                if (pattern.StartsWith('#')) break;
+                if (pattern.IndexOfAny(['*', '?', '!']) >= 0) continue;
+                if (!hosts.Contains(pattern)) hosts.Add(pattern);
+            }
+        }
+        return hosts;
+    }
+
+    /// <summary>nvim.exe's default addresses: pipes named nvim.&lt;pid&gt;.&lt;n&gt;, written as nvim prints them.</summary>
+    public static List<string> PipeCandidates()
+    {
+        if (!OperatingSystem.IsWindows()) return [];
+        try
+        {
+            return Directory.GetFiles(@"\\.\pipe\")
+                .Select(Path.GetFileName)
+                .OfType<string>()
+                .Where(n => n.StartsWith("nvim", StringComparison.OrdinalIgnoreCase))
+                .Select(n => "//./pipe/" + n)
+                .Order(StringComparer.Ordinal)
+                .ToList();
+        }
+        catch (IOException) { return []; }
+    }
+
+    /// <summary>
+    /// Probes every candidate pipe at once and keeps the ones that answer. A
+    /// pipe that doesn't answer in time is left alone: it may belong to a
+    /// server that is still starting.
+    /// </summary>
+    public static async Task<List<KnownServer>> ScanAsync(TimeSpan? timeout = null)
+    {
+        var probes = PipeCandidates().Select(a => ProbeAsync(a, timeout ?? TimeSpan.FromSeconds(1)));
+        var found = (await Task.WhenAll(probes)).OfType<KnownServer>();
+        return Sorted(found);
+    }
+
+    /// <summary>Asks one server for its pid and <c>v:useractive</c>.</summary>
+    public static async Task<KnownServer?> ProbeAsync(string address, TimeSpan timeout)
+    {
+        Stream stream;
+        try
+        {
+            stream = await NvimTransport.ConnectAsync(NvimAddress.Parse(address), TimeSpan.Zero);
+        }
+        catch (NvimTransport.ConnectException) { return null; }
+        using var rpc = new RpcConnection(stream, stream);
+        rpc.Start();
+        try
+        {
+            // Disposing the connection fails the request, so a busy server can't hang the probe.
+            var answer = await rpc.RequestAsync("nvim_eval", "[getpid(), v:useractive]").WaitAsync(timeout);
+            if (answer[0]?.IntValue is not int pid) return null;
+            return new KnownServer(address, pid, answer[1]?.Int64Value ?? 0);
+        }
+        catch (Exception e) when (e is RpcException or TimeoutException) { return null; }
+    }
+}

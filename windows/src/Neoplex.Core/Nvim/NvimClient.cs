@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Net;
 using Neoplex.Core.MsgPack;
 using Neoplex.Core.Redraw;
 using Neoplex.Core.Replay;
@@ -27,21 +28,70 @@ public readonly record struct NvimVersion(int Major, int Minor, int Patch, bool 
     public override string ToString() => $"{Major}.{Minor}.{Patch}{(Prerelease ? "-dev" : "")}";
 }
 
+/// <summary>How a connection to nvim ended.</summary>
+public abstract record Disconnect
+{
+    /// <summary>
+    /// The server process ended. For a child the code is its exit code; for a
+    /// server reached over a pipe or socket it is <c>v:exiting</c>.
+    /// </summary>
+    public sealed record Exited(int Code) : Disconnect
+    {
+        public override string ToString() => Code == 0 ? "nvim exited" : $"nvim exited with code {Code}";
+    }
+
+    /// <summary>The channel closed and the server is still running (<c>:detach</c>).</summary>
+    public sealed record Detached : Disconnect
+    {
+        public override string ToString() => "detached from nvim";
+    }
+
+    /// <summary>
+    /// The channel closed and the server is gone without saying it was
+    /// exiting, or can't be checked (a remote server).
+    /// </summary>
+    public sealed record Lost : Disconnect
+    {
+        public override string ToString() => "lost the connection to nvim";
+    }
+
+    /// <summary>True for <c>:q</c>, <c>:qa</c> and <c>:detach</c>.</summary>
+    public bool IsClean => this is Exited { Code: 0 } or Detached;
+}
+
 /// <summary>
-/// One <c>nvim --embed</c> child over stdio, turned into typed redraw
-/// batches. The first slice of the Mac app's NvimClient: no sockets,
-/// :restart or :connect yet (W4b).
+/// One connection to nvim, turned into typed redraw batches: an
+/// <c>nvim --embed</c> child over stdio, or a running server over its pipe
+/// or socket. <see cref="NvimSession"/> replaces one client with the next on
+/// <c>:restart</c> and <c>:connect</c>.
 /// </summary>
 /// <remarks>
 /// Events arrive in order on the rpc reader thread, which is the "model
 /// thread" of docs/architecture.md: apply a batch to the model there and
-/// hand the renderer a snapshot.
+/// hand the renderer a snapshot. <see cref="Closed"/> comes last, from
+/// another thread, once the reader has stopped.
 /// </remarks>
 public sealed class NvimClient : IDisposable
 {
-    public sealed class Options
+    public sealed record Options
     {
-        public required string Executable { get; init; }
+        /// <summary>The nvim to spawn with --embed. Unused when <see cref="Server"/> is set.</summary>
+        public string? Executable { get; init; }
+        /// <summary>Attach to the server at this address instead of spawning nvim.</summary>
+        public string? Server { get; init; }
+        /// <summary>
+        /// Spawn nvim in this WSL distro instead of on Windows: the login
+        /// shell's nvim and environment, over wsl.exe's stdio. Files and the
+        /// working directory are Windows paths, translated for the distro.
+        /// </summary>
+        public string? Distro { get; init; }
+        /// <summary>
+        /// The <c>--listen</c> address of a server started in <see cref="Distro"/>.
+        /// The default, a free loopback port, is reachable from Windows through
+        /// WSL's localhost forwarding, so <c>:connect</c> and <c>:restart</c> work
+        /// from any client, nvim.exe included. Null keeps nvim's default Unix socket only.
+        /// </summary>
+        public string? DistroListen { get; init; } = "127.0.0.1:0";
         public IReadOnlyList<string> Files { get; init; } = [];
         public string? WorkingDirectory { get; init; }
         public int Columns { get; init; } = 80;
@@ -50,8 +100,10 @@ public sealed class NvimClient : IDisposable
         public IReadOnlyList<string> ExtraArguments { get; init; } = [];
         /// <summary>Attach to an nvim older than <see cref="NvimVersion.Minimum"/> anyway, for development.</summary>
         public bool AllowOlderNvim { get; init; }
-        /// <summary>Records every byte, in the Mac app's format.</summary>
+        /// <summary>Records every byte, in the Mac app's format. Ignored when <see cref="Recorder"/> is set.</summary>
         public string? RecordPath { get; init; }
+        /// <summary>A recording shared by every connection of a session. Not closed by the client.</summary>
+        public RecordingWriter? Recorder { get; init; }
         /// <summary>
         /// Directories put in front of nvim's PATH. The app passes its bundled ConPTY here,
         /// so :terminal uses it without touching the nvim install (docs/windows.md, ConPTY).
@@ -62,15 +114,42 @@ public sealed class NvimClient : IDisposable
         /// <see cref="RequestHandler"/> to answer its requests.
         /// </summary>
         public bool InstallClipboard { get; init; }
+        /// <summary>
+        /// Channel properties to set with nvim_chan_set before attaching: the
+        /// <c>restart</c> event's config, or <c>addr</c> after <c>:connect</c>.
+        /// </summary>
+        public IReadOnlyList<(string Key, MsgPackValue Value)> ChanConfig { get; init; } = [];
+        /// <summary>How long to keep retrying a pipe or socket that isn't listening yet.</summary>
+        public TimeSpan ConnectRetry { get; init; } = TimeSpan.Zero;
     }
 
     public sealed class StartException(string message, Exception? inner = null) : Exception(message, inner);
 
+    /// <summary>What the server said about itself while attaching.</summary>
+    /// <param name="Servername"><c>v:servername</c>: the address other clients reach it at.</param>
+    /// <param name="InWsl">Reached through WSL: the distro shares Windows' hostname by default, but its pids are Linux pids.</param>
+    /// <param name="Distro">The WSL distro the server runs in, as it reports it.</param>
+    public sealed record ServerInfo(int Pid, string Hostname, string Servername, bool InWsl = false, string? Distro = null)
+    {
+        /// <summary>True when the server runs on this machine, so its pid can be checked.</summary>
+        public bool IsLocal => !InWsl && Hostname.Equals(LocalHostname, StringComparison.OrdinalIgnoreCase);
+    }
+
     public Options Settings { get; }
-    /// <summary>The rpc channel. Available once StartAsync has spawned nvim.</summary>
+    /// <summary>The rpc channel. Available once StartAsync has spawned or connected.</summary>
     public RpcConnection Rpc => _rpc ?? throw new InvalidOperationException("not started");
     public NvimVersion? Version { get; private set; }
     public long? ChannelId { get; private set; }
+    /// <summary>Known once StartAsync succeeded.</summary>
+    public ServerInfo? Info { get; private set; }
+    /// <summary>The address other clients can reach this server at, once attached.</summary>
+    public string? Address => Settings.Server ?? (Info?.Servername is { } name ? Qualify(name) : null);
+    /// <summary>True for an embedded child, false for a server reached by address.</summary>
+    public bool IsChild => Settings.Server is null;
+
+    /// <summary>An address this server reported, made reachable from Windows (see <see cref="NvimAddress.Qualify"/>).</summary>
+    public string Qualify(string reported) =>
+        Distro is { } d ? NvimAddress.Qualify(reported, $"wsl://{d}/") : reported;
 
     /// <summary>One complete redraw batch, ending with flush. Raised on the reader thread.</summary>
     public event Action<List<RedrawEvent>>? Redraw;
@@ -78,41 +157,99 @@ public sealed class NvimClient : IDisposable
     public event Action<string, IReadOnlyList<MsgPackValue>>? OtherNotification;
     /// <summary>A line nvim wrote to stderr.</summary>
     public event Action<string>? Stderr;
-    /// <summary>The connection ended; the exit code if nvim exited. Always the last event.</summary>
-    public event Action<int?>? Closed;
+    /// <summary><c>:restart</c>: attach to the address once this connection closes. On the reader thread.</summary>
+    public event Action<string, MsgPackValue>? Restart;
+    /// <summary><c>:connect</c>: nvim has detached this UI; attach to the address. On the reader thread.</summary>
+    public event Action<string>? Connect;
+    /// <summary>The connection ended. Always the last event.</summary>
+    public event Action<Disconnect>? Closed;
 
-    private readonly Process _process;
+    /// <summary>Sent from the server's VimLeave, so a close after it is an exit and not a crash.</summary>
+    public const string LeavingMethod = "neoplex.leaving";
+    /// <summary>Sent from the server's UILeave for this UI (:detach, :connect).</summary>
+    public const string DetachedMethod = "neoplex.detached";
+
+    /// <summary>How long a distro child gets to close the channel itself after letting this UI go.</summary>
+    private static readonly TimeSpan DetachGrace = TimeSpan.FromMilliseconds(300);
+
+    private Process? _process;
+    /// <summary>Set when this client ended a distro child's connection itself after its detach notice.</summary>
+    private volatile bool _detachedHere;
     private readonly RecordingWriter? _recorder;
+    private readonly bool _ownsRecorder;
     private readonly RedrawBatcher _batcher = new();
+    private RpcConnection? _rpc;
+    private Stream? _stream;
+    /// <summary><c>v:exiting</c> from the server's VimLeave, or NotLeaving until it gets that far.</summary>
+    private int _leaving = NotLeaving;
+    private const int NotLeaving = int.MinValue;
 
     public NvimClient(Options options)
     {
         Settings = options;
-        _recorder = options.RecordPath is { } path ? new RecordingWriter(path) : null;
-
-        var psi = new ProcessStartInfo(options.Executable)
+        if (options.Recorder is { } shared) _recorder = shared;
+        else if (options.RecordPath is { } path)
         {
-            UseShellExecute = false,
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            CreateNoWindow = true,
+            _recorder = new RecordingWriter(path);
+            _ownsRecorder = true;
+        }
+        if (options.Server is not null || options.Distro is not null) return;
+
+        var executable = options.Executable ?? throw new ArgumentException("NvimClient.Options needs an Executable, a Distro or a Server");
+        var psi = new ProcessStartInfo(executable)
+        {
             WorkingDirectory = options.WorkingDirectory ?? Environment.CurrentDirectory,
         };
-        psi.ArgumentList.Add("--embed");
-        foreach (var a in options.ExtraArguments) psi.ArgumentList.Add(a);
-        if (options.Files.Count > 0)
-        {
-            psi.ArgumentList.Add("--");
-            foreach (var f in options.Files) psi.ArgumentList.Add(f);
-        }
+        foreach (var a in EmbedArguments(options.Files)) psi.ArgumentList.Add(a);
         if (options.PathPrefix.Count > 0)
             psi.Environment["PATH"] = string.Join(Path.PathSeparator, [.. options.PathPrefix, Environment.GetEnvironmentVariable("PATH") ?? ""]);
-        _process = new Process { StartInfo = psi, EnableRaisingEvents = true };
-        _process.ErrorDataReceived += (_, e) => { if (e.Data is { } line) Stderr?.Invoke(line); };
+        _process = MakeProcess(psi);
     }
 
-    private RpcConnection? _rpc;
+    private List<string> EmbedArguments(IEnumerable<string> files, IReadOnlyList<string>? listen = null)
+    {
+        List<string> args = ["--embed", .. listen ?? [], .. Settings.ExtraArguments];
+        var list = files.ToList();
+        if (list.Count > 0) args = [.. args, "--", .. list];
+        return args;
+    }
+
+    private Process MakeProcess(ProcessStartInfo psi)
+    {
+        psi.UseShellExecute = false;
+        psi.RedirectStandardInput = psi.RedirectStandardOutput = psi.RedirectStandardError = true;
+        psi.CreateNoWindow = true;
+        var process = new Process { StartInfo = psi, EnableRaisingEvents = true };
+        process.ErrorDataReceived += (_, e) => { if (e.Data is { } line) Stderr?.Invoke(line); };
+        return process;
+    }
+
+    /// <summary>
+    /// The wsl.exe process that runs nvim in <see cref="Options.Distro"/>.
+    /// Files the distro can't reach (another distro's share) are dropped with a message on Stderr.
+    /// </summary>
+    private async Task<Process> MakeDistroProcessAsync(string distro)
+    {
+        Wsl.Login login;
+        try
+        {
+            login = await Wsl.LoginAsync(distro);
+        }
+        catch (Wsl.WslException e)
+        {
+            throw new StartException(e.Message, e);
+        }
+        var files = new List<string>();
+        foreach (var f in Settings.Files)
+        {
+            if (Wsl.ToLinuxPath(f, distro) is { } p) files.Add(p);
+            else Stderr?.Invoke($"{f} is not reachable from {distro}");
+        }
+        var directory = Settings.WorkingDirectory is { } wd ? Wsl.ToLinuxPath(wd, distro) : null;
+        // Also nvim's default Unix socket, so clients and discovery inside the distro still find it.
+        List<string> listen = Settings.DistroListen is { } address ? ["--listen", address, "--cmd", "call serverstart()"] : [];
+        return MakeProcess(Wsl.NvimStartInfo(distro, login, EmbedArguments(files, listen), directory));
+    }
 
     /// <summary>
     /// Answers requests from nvim (the clipboard provider's) on the reader
@@ -120,27 +257,49 @@ public sealed class NvimClient : IDisposable
     /// </summary>
     public Func<string, IReadOnlyList<MsgPackValue>, MsgPackValue>? RequestHandler { get; set; }
 
-    /// <summary>Spawns nvim, checks its version and attaches as a UI.</summary>
+    /// <summary>Spawns or connects, checks the version and attaches as a UI.</summary>
     public async Task<NvimVersion> StartAsync()
     {
-        try
+        if (Settings.Server is null)
         {
-            _process.Start();
+            if (Settings.Distro is { } distro) _process = await MakeDistroProcessAsync(distro);
+            try
+            {
+                _process!.Start();
+            }
+            catch (Exception e)
+            {
+                throw new StartException($"could not start {_process!.StartInfo.FileName}: {e.Message}", e);
+            }
+            _process.BeginErrorReadLine();
+            _recorder?.MarkConnection(Settings.Distro is { } d ? $"embed wsl://{d}" : "embed");
+            _rpc = new RpcConnection(_process.StandardOutput.BaseStream, _process.StandardInput.BaseStream, _recorder);
         }
-        catch (Exception e)
+        else
         {
-            throw new StartException($"could not start {Settings.Executable}: {e.Message}", e);
+            var server = Settings.Server!;
+            // Mark first, so the bytes of this connection follow the marker.
+            _recorder?.MarkConnection(server);
+            try
+            {
+                _stream = await NvimTransport.ConnectAsync(NvimAddress.Parse(server), Settings.ConnectRetry);
+            }
+            catch (NvimTransport.ConnectException e)
+            {
+                throw new StartException(e.Message, e);
+            }
+            _rpc = new RpcConnection(_stream, _stream, _recorder);
         }
-        _process.BeginErrorReadLine();
 
-        _rpc = new RpcConnection(_process.StandardOutput.BaseStream, _process.StandardInput.BaseStream, _recorder);
         _rpc.Notification += OnNotification;
         _rpc.RequestHandler = RequestHandler;
-        _rpc.Closed += _ => OnClosed();
+        _rpc.Closed += _ => Task.Run(OnClosedAsync);
         _rpc.Start();
 
         try
         {
+            // Requests, not notifications: a server that is still starting holds
+            // requests until it is ready, but may drop notifications.
             var apiInfo = await _rpc.RequestAsync("nvim_get_api_info");
             if (NvimVersion.FromApiInfo(apiInfo) is not NvimVersion version)
                 throw new StartException("could not read the nvim version from nvim_get_api_info");
@@ -149,12 +308,23 @@ public sealed class NvimClient : IDisposable
             if (version.CompareTo(NvimVersion.Minimum) < 0 && !Settings.AllowOlderNvim)
                 throw new StartException($"nvim {version} is too old; Neoplex needs {NvimVersion.Minimum} or newer");
 
+            if (Settings.ChanConfig.Count > 0 && version.CompareTo(new NvimVersion(0, 13, 0, false)) >= 0)
+            {
+                var config = MsgPackValue.Map(Settings.ChanConfig.Select(c => new KeyValuePair<MsgPackValue, MsgPackValue>(c.Key, c.Value)).ToArray());
+                await _rpc.RequestAsync("nvim_chan_set", 0, config);
+            }
             await _rpc.RequestAsync("nvim_set_client_info",
                 "neoplex",
                 MsgPackValue.Map(("major", 0), ("minor", 1), ("patch", 0)),
                 "ui",
                 MsgPackValue.EmptyMap,
                 MsgPackValue.Map(("platform", "windows")));
+            var info = await _rpc.RequestAsync("nvim_exec_lua", LuaScripts.Attach, MsgPackValue.Array(ChannelId ?? 0));
+            if (info[0]?.IntValue is int pid && info[1]?.StringValue is string host && info[2]?.StringValue is string name)
+            {
+                var distro = info[3]?.StringValue;
+                Info = new ServerInfo(pid, host, name, InWsl: _stream is ProcessStream || Settings.Distro is not null || distro is not null, distro);
+            }
             // Before nvim_ui_attach, which is before an embedded nvim reads the
             // user's config, so a config that sets g:clipboard wins.
             if (Settings.InstallClipboard)
@@ -165,49 +335,226 @@ public sealed class NvimClient : IDisposable
                 MsgPackValue.Map(("ext_linegrid", true), ("rgb", true)));
             return version;
         }
+        catch (StartException)
+        {
+            Terminate();
+            throw;
+        }
         catch (RpcException.ConnectionClosed)
         {
+            if (_process is null)
+            {
+                Terminate();
+                throw new StartException("the server closed the connection during startup");
+            }
             int? code = _process.WaitForExit(2000) ? _process.ExitCode : null;
             throw new StartException("nvim exited during startup" + (code is int c ? $" (exit code {c})" : ""));
         }
         catch (RpcException e)
         {
+            Terminate();
             throw new StartException($"nvim did not start: {e.Message}", e);
         }
     }
 
     private void OnNotification(string method, IReadOnlyList<MsgPackValue> args)
     {
+        if (method == LeavingMethod)
+        {
+            Volatile.Write(ref _leaving, args.Count > 0 ? args[0].IntValue ?? 0 : 0);
+            return;
+        }
+        if (method == DetachedMethod)
+        {
+            // wsl.exe keeps the Windows end of stdout open while nvim runs, so a
+            // distro child's channel never closes on :detach. End it here unless
+            // nvim is exiting anyway. A native child's channel closes by itself.
+            if (Settings.Distro is not null && _process is not null)
+                _ = Task.Run(async () =>
+                {
+                    await Task.Delay(DetachGrace);
+                    if (Volatile.Read(ref _leaving) != NotLeaving || _rpc is not { } rpc) return;
+                    _detachedHere = true;
+                    rpc.Abandon();
+                });
+            return;
+        }
         if (method != "redraw")
         {
             OtherNotification?.Invoke(method, args);
             return;
         }
-        foreach (var batch in _batcher.Add(RedrawEvent.Decode(args))) Redraw?.Invoke(batch);
+        foreach (var e in RedrawEvent.Decode(args))
+        {
+            // Lifecycle events come without a flush; pass them on at once.
+            switch (e)
+            {
+                case RedrawEvent.Restart r:
+                    Restart?.Invoke(r.Address, r.ChanConfig);
+                    break;
+                case RedrawEvent.Connect c:
+                    Connect?.Invoke(c.Address);
+                    break;
+                default:
+                    foreach (var batch in _batcher.Add([e])) Redraw?.Invoke(batch);
+                    break;
+            }
+        }
     }
 
-    private void OnClosed()
+    private async Task OnClosedAsync()
     {
-        int? code = null;
-        try { if (_process.WaitForExit(2000)) code = _process.ExitCode; } catch (InvalidOperationException) { }
-        _recorder?.Dispose();
-        Closed?.Invoke(code);
+        var disconnect = await ClassifyCloseAsync();
+        if (_ownsRecorder) _recorder?.Dispose();
+        Closed?.Invoke(disconnect);
     }
 
-    // MARK: Requests the UI makes. None of them block.
+    /// <summary>Works out why the channel closed: an exit, a detach or a crash.</summary>
+    private async Task<Disconnect> ClassifyCloseAsync()
+    {
+        int? leaving = Volatile.Read(ref _leaving) is var l && l != NotLeaving ? l : null;
+        if (_detachedHere && leaving is null) return new Disconnect.Detached();
+        if (_process is not null)
+        {
+            // A detached child keeps running; give an exiting one time to finish.
+            try
+            {
+                using var timeout = new CancellationTokenSource(leaving is null ? 300 : 5000);
+                await _process.WaitForExitAsync(timeout.Token);
+                return new Disconnect.Exited(_process.ExitCode);
+            }
+            catch (OperationCanceledException) { }
+            catch (InvalidOperationException) { }
+            return leaving is int code ? new Disconnect.Exited(code) : new Disconnect.Detached();
+        }
+        if (leaving is int left) return new Disconnect.Exited(left);
+        if (_stream is ProcessStream relay)
+        {
+            // The relay checks inside the distro whether the server still listens.
+            return await relay.WaitForExitAsync(TimeSpan.FromSeconds(2)) == WslRelay.ExitStillListening
+                ? new Disconnect.Detached()
+                : new Disconnect.Lost();
+        }
+        if (Info is not { IsLocal: true } info)
+        {
+            // In WSL or on another machine: still taking connections means it was let go.
+            if (Settings.Server is { } server && NvimAddress.Parse(server) is NvimAddress.Tcp tcp)
+                return await StillListensAsync(tcp) ? new Disconnect.Detached() : new Disconnect.Lost();
+            return new Disconnect.Lost();
+        }
+        // A crashed server can take a moment to go away.
+        for (int i = 0; i < 6; i++)
+        {
+            if (!IsAlive(info.Pid)) return new Disconnect.Lost();
+            await Task.Delay(50);
+        }
+        return new Disconnect.Detached();
+    }
+
+    /// <summary>
+    /// Waits until <see cref="Address"/> answers from Windows. A distro
+    /// server's port shows up on Windows a moment after nvim opens it (WSL's
+    /// localhost forwarding), and nvim's <c>:connect</c> tries only once.
+    /// True once it answers, false if not within <paramref name="limit"/>.
+    /// </summary>
+    public async Task<bool> WaitUntilReachableAsync(TimeSpan limit)
+    {
+        if (Address is not { } address || NvimAddress.Parse(address) is not NvimAddress.Tcp tcp) return true;
+        var deadline = DateTime.UtcNow + limit;
+        do
+        {
+            if (await AnswersAsync(tcp)) return true;
+            await Task.Delay(50);
+        }
+        while (DateTime.UtcNow < deadline);
+        return false;
+    }
+
+    /// <summary>True if the address still answers. Asked twice, 150ms apart, so a server on its way out isn't taken for alive.</summary>
+    private static async Task<bool> StillListensAsync(NvimAddress.Tcp address)
+    {
+        if (!await AnswersAsync(address)) return false;
+        await Task.Delay(150);
+        return await AnswersAsync(address);
+    }
+
+    /// <summary>The request [0, 1, "nvim_get_mode", []] in msgpack: a call any nvim answers at once.</summary>
+    private static readonly byte[] GetModeRequest = [0x94, 0x00, 0x01, 0xAD, .. "nvim_get_mode"u8, 0x90];
+
+    /// <summary>
+    /// True if nvim answers a request at the address. A connection alone
+    /// proves nothing: WSL's forwarder accepts on Windows even after the
+    /// server in the distro has gone, then closes the connection.
+    /// </summary>
+    private static async Task<bool> AnswersAsync(NvimAddress.Tcp address)
+    {
+        try
+        {
+            using var timeout = new CancellationTokenSource(1000);
+            using var probe = new System.Net.Sockets.TcpClient();
+            await probe.ConnectAsync(address.Host, address.Port, timeout.Token);
+            var stream = probe.GetStream();
+            await stream.WriteAsync(GetModeRequest, timeout.Token);
+            var reply = new byte[1];
+            return await stream.ReadAsync(reply, timeout.Token) == 1;
+        }
+        catch (Exception e) when (e is System.Net.Sockets.SocketException or IOException or OperationCanceledException)
+        {
+            return false;
+        }
+    }
+
+    public static bool IsAlive(int pid)
+    {
+        try
+        {
+            using var p = Process.GetProcessById(pid);
+            return !p.HasExited;
+        }
+        catch (ArgumentException) { return false; }
+        catch (InvalidOperationException) { return false; }
+        // Running as another user: it exists, we just can't look at it.
+        catch (System.ComponentModel.Win32Exception) { return true; }
+    }
+
+    public static readonly string LocalHostname = SafeHostname();
+
+    private static string SafeHostname()
+    {
+        try { return Dns.GetHostName(); } catch { return Environment.MachineName; }
+    }
+
+    // MARK: Requests the UI makes. None of them block, and before the connection is up they do nothing.
+
+    private void Fire(string method, params MsgPackValue[] args) => _rpc?.Fire(method, args);
 
     /// <summary>Sends keys with nvim_input.</summary>
-    public void Input(string keys) => Rpc.Fire("nvim_input", keys);
+    public void Input(string keys) => Fire("nvim_input", keys);
 
     /// <summary>Sends a mouse event with nvim_input_mouse, on grid 0 so nvim finds the window itself.</summary>
     public void InputMouse(string button, string action, string modifiers, int row, int col) =>
-        Rpc.Fire("nvim_input_mouse", button, action, modifiers, 0, row, col);
+        Fire("nvim_input_mouse", button, action, modifiers, 0, row, col);
 
-    public void TryResize(int columns, int rows) => Rpc.Fire("nvim_ui_try_resize", columns, rows);
+    public void TryResize(int columns, int rows) => Fire("nvim_ui_try_resize", columns, rows);
 
-    public void SetFocus(bool focused) => Rpc.Fire("nvim_ui_set_focus", focused);
+    /// <summary>Tells nvim whether this UI has focus. Gaining focus also makes it nvim's current UI.</summary>
+    public void SetFocus(bool focused) => Fire("nvim_ui_set_focus", focused);
 
-    public void Command(string command) => Rpc.Fire("nvim_command", command);
+    public void Command(string command) => Fire("nvim_command", command);
+
+    /// <summary>
+    /// Runs a command that acts on "the current UI" (<c>:connect</c>,
+    /// <c>:detach</c>). nvim's current UI is the one that attached or gained
+    /// focus last, which may be another client, so claim it first. The
+    /// command is typed with &lt;Cmd&gt;, so errors show in nvim like any
+    /// typed command's. Through nvim_command, :connect failed with E5768 on
+    /// the Mac once another client had used the server.
+    /// </summary>
+    public void CommandAsCurrentUi(string command)
+    {
+        SetFocus(true);
+        Input("<Cmd>" + command.Replace("<", "<lt>") + "<CR>");
+    }
 
     /// <summary>
     /// Opens files with :drop, which switches to a window already showing the
@@ -216,14 +563,35 @@ public sealed class NvimClient : IDisposable
     /// </summary>
     public void Open(IReadOnlyList<string> paths)
     {
+        if (Distro is { } distro)
+        {
+            // Windows paths (Explorer, drag and drop) as the distro sees them.
+            var unreachable = paths.Where(p => Wsl.ToLinuxPath(p, distro) is null).ToList();
+            if (unreachable.Count > 0) Echo($"Not reachable from {distro}: {string.Join(", ", unreachable)}");
+            paths = paths.Select(p => Wsl.ToLinuxPath(p, distro)).OfType<string>().ToList();
+        }
         if (paths.Count == 0) return;
-        Rpc.Fire("nvim_exec_lua", LuaScripts.Open, MsgPackValue.Array(paths.Select(p => (MsgPackValue)p)));
+        Fire("nvim_exec_lua", LuaScripts.Open, MsgPackValue.Array(paths.Select(p => (MsgPackValue)p)));
     }
 
-    /// <summary>Closes nvim's stdin, which ends an embedded nvim; kills it if it lingers.</summary>
+    /// <summary>The WSL distro this server runs in, or null for one on Windows.</summary>
+    public string? Distro =>
+        Settings.Distro ?? (Settings.Server is { } s && NvimAddress.Parse(s) is NvimAddress.Wsl w ? w.Distro : Info?.Distro);
+
+    /// <summary>Shows a message in nvim and adds it to :messages.</summary>
+    public void Echo(string message, string highlight = "WarningMsg") =>
+        Fire("nvim_echo", MsgPackValue.Array(MsgPackValue.Array(message, highlight)), true, MsgPackValue.EmptyMap);
+
+    /// <summary>
+    /// Ends this connection without asking nvim: closes an embedded nvim's
+    /// stdin (and kills it if it lingers), or closes the pipe or socket,
+    /// which leaves a server running.
+    /// </summary>
     public void Terminate()
     {
         _rpc?.Dispose();
+        _stream?.Dispose();
+        if (_process is null) return;
         try
         {
             if (!_process.HasExited && !_process.WaitForExit(1000)) _process.Kill(entireProcessTree: true);
@@ -231,9 +599,17 @@ public sealed class NvimClient : IDisposable
         catch (InvalidOperationException) { }
     }
 
+    /// <summary>Lets go of a connection that is over, without stopping a server that may still run (after :detach).</summary>
+    public void Release()
+    {
+        _rpc?.Dispose();
+        _stream?.Dispose();
+        _process?.Dispose();
+    }
+
     public void Dispose()
     {
         Terminate();
-        _process.Dispose();
+        _process?.Dispose();
     }
 }

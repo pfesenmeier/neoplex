@@ -47,7 +47,7 @@ cd windows
 dotnet build src/Neoplex.App
 .\src\Neoplex.App\bin\x64\Debug\net11.0-windows10.0.22621.0\win-x64\Neoplex.exe [--nvim path] [--record session.nvrec] [--allow-old-nvim] [files...]
 dotnet test tests/Neoplex.Core.Tests
-dotnet run --project tools/neoplex-replay -- [--sent] session.nvrec
+dotnet run tools/neoplex-replay.cs -- [--sent] session.nvrec
 ```
 
 nvim is found from
@@ -61,9 +61,9 @@ from converting their line endings on Windows.
 ## Layout
 
 ```
-Neoplex.sln
+Neoplex.slnx
 src/Neoplex.Core/        platform-neutral core (MsgPack, Rpc, Redraw, Model, Replay, Input, Nvim)
 src/Neoplex.App/         WinUI 3 app: MainWindow (session, input), GridRenderer (Win2D), Win32 (key state, layout)
 tests/Neoplex.Core.Tests xUnit: msgpack, model, keys, the shared replay fixtures, a live nvim
-tools/neoplex-replay/    recording inspector
+tools/neoplex-replay.cs  recording inspector (a single-file app)
 ```

@@ -1,8 +1,10 @@
+#:project ../src/Neoplex.Core/Neoplex.Core.csproj
+
 using Neoplex.Core.Replay;
 using Neoplex.Core.Rpc;
 
-// neoplex-replay session.nvrec          the grid snapshot the recording ends with
-// neoplex-replay --sent session.nvrec   every request and notification the UI sent to nvim
+// dotnet run tools/neoplex-replay.cs -- session.nvrec          the grid snapshot the recording ends with
+// dotnet run tools/neoplex-replay.cs -- --sent session.nvrec   every request and notification the UI sent to nvim
 bool sent = args.Length == 2 && args[0] == "--sent";
 if (args.Length != (sent ? 2 : 1))
 {

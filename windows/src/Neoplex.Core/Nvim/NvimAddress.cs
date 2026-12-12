@@ -7,15 +7,16 @@ namespace Neoplex.Core.Nvim;
 /// Where a running nvim server listens, with the host it lives on
 /// (docs/windows.md, Hosts and transports). Native addresses stay bare, as
 /// nvim.exe prints them: <c>//./pipe/nvim.4242.0</c>, <c>\\.\pipe\name</c>,
-/// <c>host:port</c>, or a Unix socket path. <c>wsl://distro/path</c> and
-/// <c>ssh://host</c> are recognised but not reachable until W5 and the Ssh host.
+/// <c>host:port</c>, or a Unix socket path. <c>wslc://container/path</c> is
+/// a socket inside a WSL container, reached through the relay.
+/// <c>ssh://host</c> is recognised but not reachable until the Ssh host.
 /// </summary>
 public abstract record NvimAddress(string Text)
 {
     public sealed record NamedPipe(string Text, string Server, string PipeName) : NvimAddress(Text);
     public sealed record Tcp(string Text, string Host, int Port) : NvimAddress(Text);
     public sealed record UnixSocket(string Text, string Path) : NvimAddress(Text);
-    public sealed record Wsl(string Text, string Distro, string Path) : NvimAddress(Text);
+    public sealed record Wslc(string Text, string Container, string Path) : NvimAddress(Text);
     public sealed record Ssh(string Text, string Host) : NvimAddress(Text);
 
     public override string ToString() => Text;
@@ -24,11 +25,11 @@ public abstract record NvimAddress(string Text)
     {
         if (text.StartsWith("ssh://", StringComparison.OrdinalIgnoreCase))
             return new Ssh(text, text["ssh://".Length..].TrimEnd('/'));
-        if (text.StartsWith("wsl://", StringComparison.OrdinalIgnoreCase))
+        if (text.StartsWith("wslc://", StringComparison.OrdinalIgnoreCase))
         {
-            var rest = text["wsl://".Length..];
+            var rest = text["wslc://".Length..];
             int slash = rest.IndexOf('/');
-            return slash < 0 ? new Wsl(text, rest, "") : new Wsl(text, rest[..slash], rest[slash..]);
+            return slash < 0 ? new Wslc(text, rest, "") : new Wslc(text, rest[..slash], rest[slash..]);
         }
         // \\server\pipe\name, written with either slash.
         var unified = text.Replace('\\', '/');
@@ -52,27 +53,31 @@ public abstract record NvimAddress(string Text)
     /// <summary>
     /// An address a server reported (in a <c>restart</c> or <c>connect</c>
     /// event, or <c>serverlist()</c>), made reachable from Windows given the
-    /// address that server was reached at. A Unix socket of a server in WSL
-    /// becomes <c>wsl://distro/path</c>, so it goes through the relay. TCP
-    /// stays bare: WSL forwards localhost ports to Windows.
+    /// address that server was reached at (<paramref name="via"/>,
+    /// <c>wslc://container/</c> for a server in a container). A server
+    /// listening on every address (<c>0.0.0.0:port</c>, as Neoplex starts
+    /// one in a container) becomes <c>127.0.0.1:port</c>. A Unix socket of a
+    /// server in a container becomes <c>wslc://container/path</c>, so it goes
+    /// through the relay. Other TCP addresses stay as they are.
     /// </summary>
     public static string Qualify(string reported, string? via)
     {
-        if (via is null || Parse(via) is not Wsl wsl) return reported;
+        if (Parse(reported) is Tcp { Host: "0.0.0.0" or "::" } any) return $"127.0.0.1:{any.Port}";
+        if (via is null || Parse(via) is not Wslc wslc) return reported;
         return Parse(reported) is UnixSocket unix && unix.Path.StartsWith('/')
-            ? $"wsl://{wsl.Distro}{unix.Path}"
+            ? $"wslc://{wslc.Container}{unix.Path}"
             : reported;
     }
 
-    /// <summary>The address as the server itself knows it: the socket path inside the distro for <c>wsl://</c>.</summary>
-    public string Native => this is Wsl w ? w.Path : Text;
+    /// <summary>The address as the server itself knows it: the socket path inside the container for <c>wslc://</c>.</summary>
+    public string Native => this is Wslc w ? w.Path : Text;
 
     /// <summary>A short label for menus: the pipe or socket name, or the address itself.</summary>
     public string Name => this switch
     {
         NamedPipe p => p.PipeName,
         UnixSocket u => System.IO.Path.GetFileName(u.Path.TrimEnd('/')) is { Length: > 0 } n ? n : u.Path,
-        Wsl w => $"{w.Distro}: {System.IO.Path.GetFileName(w.Path.TrimEnd('/'))}",
+        Wslc w => $"{w.Container}: {System.IO.Path.GetFileName(w.Path.TrimEnd('/'))}",
         _ => Text,
     };
 }
@@ -157,9 +162,9 @@ public static class NvimTransport
                 }
                 return new NetworkStream(socket, ownsSocket: true);
             }
-            case NvimAddress.Wsl wsl:
-                // The relay retries inside the distro, so one wsl.exe covers the whole wait.
-                return await WslRelay.ConnectAsync(wsl, deadline - DateTime.UtcNow is var left && left > TimeSpan.Zero ? left : TimeSpan.Zero, cancel);
+            case NvimAddress.Wslc wslc:
+                // The relay retries inside the container, so one wslc.exe covers the whole wait.
+                return await WslcRelay.ConnectAsync(wslc,deadline - DateTime.UtcNow is var left && left > TimeSpan.Zero ? left : TimeSpan.Zero, cancel);
             case NvimAddress.Ssh:
                 throw new ConnectException($"{address}: nvim.exe can't reach SSH servers (Win32-OpenSSH has no ControlMaster)");
             default:

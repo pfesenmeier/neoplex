@@ -8,7 +8,7 @@ vim.api.nvim_create_autocmd('VimLeave', {
   group = group,
   callback = function() pcall(vim.rpcnotify, chan, 'neoplex.leaving', vim.v.exiting or 0) end,
 })
--- Also when this UI is let go (:detach, :connect). Over wsl.exe's stdio the
+-- Also when this UI is let go (:detach, :connect). Over an exec client's stdio the
 -- channel's close never reaches Windows while nvim runs, so this is the only sign.
 vim.api.nvim_create_autocmd('UILeave', {
   group = group,
@@ -16,5 +16,4 @@ vim.api.nvim_create_autocmd('UILeave', {
     if vim.v.event.chan == chan then pcall(vim.rpcnotify, chan, 'neoplex.detached') end
   end,
 })
--- The distro too, in WSL: a server reached over TCP can't be told apart otherwise.
-return {vim.fn.getpid(), vim.uv.os_gethostname(), vim.v.servername, vim.env.WSL_DISTRO_NAME}
+return {vim.fn.getpid(), vim.uv.os_gethostname(), vim.v.servername}

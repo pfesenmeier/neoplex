@@ -37,12 +37,18 @@ The first slice of W1 and W2:
 new server over its named pipe or TCP address, `--server <addr>` attaches
 to a running server, and Ctrl+Shift+O lists the servers to switch to.
 
-WSL (W5, in progress): `--wsl <distro>` runs the distro's own nvim
-(found through your login shell) and `--server wsl://<distro>/<socket>`
-attaches to one already running there. `:restart` and `:detach` work
-through it.
+WSL containers (W5, in progress): `--container <name>` runs nvim in a
+WSL container you created (see docs/wslc.md for the setup; Neoplex
+starts it if it is stopped). The server listens on a port the container
+publishes (`-p 127.0.0.1:7700-7709:7700-7709`), so its address is a plain
+`127.0.0.1:<port>` that nvim.exe's `:connect` can use too; without
+published ports it falls back to `wslc://<container>/<socket>` through a
+relay. `:restart` and `:detach` work either way. File arguments are
+container paths, such as `/src/x.rs`. `WslcTests` runs against
+`neoplex-dev`, or `NEOPLEX_TEST_CONTAINER`, and skips without one; the
+TCP-only tests skip when the container publishes no ports.
 
-Not yet: font lookup by full name (`guifont=JetBrains_Mono_Bold`), WSL in the switcher, the Direct3D renderer, the Notepad-style chrome. See
+Not yet: font lookup by full name (`guifont=JetBrains_Mono_Bold`), containers in the switcher, the Direct3D renderer, the Notepad-style chrome. See
 the roadmap in docs/windows.md.
 
 The renderer is Win2D for now, which docs/windows.md (WQ4) allows for W2;

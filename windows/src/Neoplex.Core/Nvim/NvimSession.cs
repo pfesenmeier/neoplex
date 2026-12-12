@@ -68,7 +68,7 @@ public sealed class NvimSession : IDisposable
     private int _generation;
     private bool _attaching;
     private Disconnect? _closedWhileAttaching;
-    private (string Address, MsgPackValue Config)? _pendingRestart;
+    private (string Address, MsgPackValue Config, string? Container)? _pendingRestart;
     private bool _freshNext;
     /// <summary>The server before the last connect or detach, to offer going back to.</summary>
     private (string Address, NvimClient.ServerInfo? Info)? _previous;
@@ -143,7 +143,7 @@ public sealed class NvimSession : IDisposable
     public async Task<NvimVersion> StartAsync()
     {
         NvimClient client;
-        lock (_gate) client = MakeClient(_template.Server, [], TimeSpan.Zero);
+        lock (_gate) client = MakeClient(_template.Server, [], TimeSpan.Zero, _template.Container);
         try
         {
             var version = await client.StartAsync();
@@ -178,10 +178,10 @@ public sealed class NvimSession : IDisposable
                 return;
             }
         }
-        // nvim in a distro knows its sockets by their path there. Across hosts,
-        // use an address nvim itself can reach, such as a distro server's TCP port.
-        if (client?.Distro is { } from
-            && NvimAddress.Parse(address) is NvimAddress.Wsl to && from.Equals(to.Distro, StringComparison.OrdinalIgnoreCase))
+        // nvim in a container knows its sockets by their path there. Across
+        // hosts nvim can't reach a wslc:// address itself.
+        if (client?.Container is { } from
+            && NvimAddress.Parse(address) is NvimAddress.Wslc to && from.Equals(to.Container, StringComparison.OrdinalIgnoreCase))
             address = to.Path;
         client?.CommandAsCurrentUi("connect " + EscapeCommandArgument(address));
     }
@@ -206,7 +206,8 @@ public sealed class NvimSession : IDisposable
 
     // MARK: Under the lock
 
-    private NvimClient MakeClient(string? server, IReadOnlyList<(string, MsgPackValue)> chanConfig, TimeSpan retry)
+    /// <param name="container">The container the server runs in, when its address doesn't say (a TCP port it publishes).</param>
+    private NvimClient MakeClient(string? server, IReadOnlyList<(string, MsgPackValue)> chanConfig, TimeSpan retry, string? container)
     {
         int gen = ++_generation;
         var options = _template with
@@ -220,7 +221,7 @@ public sealed class NvimSession : IDisposable
             Rows = _size.Rows,
             // Files only apply to a spawned nvim.
             Files = server is null ? _template.Files : [],
-            Distro = server is null ? _template.Distro : null,
+            Container = container,
         };
         var client = new NvimClient(options) { RequestHandler = _requestHandler };
         client.Redraw += batch => Route(gen, () =>
@@ -230,11 +231,11 @@ public sealed class NvimSession : IDisposable
         });
         client.OtherNotification += (method, args) => Route(gen, () => _handler(new Event.Notification(method, args)));
         client.Stderr += line => Route(gen, () => _handler(new Event.Stderr(line)));
-        // A server in WSL names Unix sockets in the distro; reach them through it.
+        // A server in a container names addresses as the container sees them; make them reachable from Windows.
         client.Restart += (reported, config) => Route(gen, () =>
         {
             var address = client.Qualify(reported);
-            _pendingRestart = (address, config);
+            _pendingRestart = (address, config, ContainerOf(client, address));
             _handler(new Event.Moving(new Move.Restart(address)));
         });
         client.Connect += reported => Route(gen, () =>
@@ -244,7 +245,7 @@ public sealed class NvimSession : IDisposable
             _handler(new Event.Moving(new Move.Connect(address)));
             // nvim has already detached this UI from the old server.
             Retire(_current);
-            Attach(address, new Move.Connect(address), [("addr", reported)], ConnectRetry);
+            Attach(address, new Move.Connect(address), [("addr", reported)], ConnectRetry, ContainerOf(client, address));
         });
         client.Closed += disconnect => Route(gen, () => OnClosed(disconnect));
         _attaching = true;
@@ -274,7 +275,7 @@ public sealed class NvimSession : IDisposable
                 .Select(kv => (kv.Key.StringValue!, kv.Value))
                 .ToList() ?? [];
             Retire(_current);
-            Attach(restart.Address, new Move.Restart(restart.Address), config, RestartRetry);
+            Attach(restart.Address, new Move.Restart(restart.Address), config, RestartRetry, restart.Container);
         }
         else if (_attaching)
         {
@@ -309,9 +310,17 @@ public sealed class NvimSession : IDisposable
         _generation++;
     }
 
-    private void Attach(string address, Move move, IReadOnlyList<(string, MsgPackValue)> chanConfig, TimeSpan retry)
+    /// <summary>
+    /// The container a server named by <paramref name="from"/> runs in: a
+    /// loopback port seen from inside a container is that container's own
+    /// (Neoplex only uses ports published under the same number).
+    /// </summary>
+    private static string? ContainerOf(NvimClient from, string address) =>
+        from.Container is { } c && NvimAddress.Parse(address) is NvimAddress.Tcp { Host: "127.0.0.1" or "localhost" or "::1" } ? c : null;
+
+    private void Attach(string address, Move move, IReadOnlyList<(string, MsgPackValue)> chanConfig, TimeSpan retry, string? container = null)
     {
-        var client = MakeClient(address, chanConfig, retry);
+        var client = MakeClient(address, chanConfig, retry, container);
         int gen = _generation;
         _freshNext = true;
         _ = Task.Run(async () =>

@@ -1,25 +1,29 @@
-# Exploration: a WSL container as Neoplex's dev host
+# A WSL container as Neoplex's Linux host
 
-Status: **exploration; if built, the host uses the `wslc` CLI** (open question WQ21 in
-[windows.md](windows.md#open-questions)). Started 2026-12-12. C1, C2 and
-C5 tested 2026-12-12 on WSL 3.0.5 and all passed. C4, C6 and a
-reboot stand-in for C7 ran the same day; only a real reboot is left. See
-[Test results](#test-results-2026-12-12).
+Status: **decided 2026-12-12: the container host is Neoplex's only
+Linux host, run through the `wslc` CLI** (open questions WQ10 and WQ21 in
+[windows.md](windows.md#open-questions)). It replaced a WSL distro host
+the same day. C1, C2 and C5 tested 2026-12-12 on WSL 3.0.5 and all
+passed. C4, C6 and a reboot stand-in for C7 ran the same day; only a
+real reboot is left. See [Test results](#test-results-2026-12-12). The
+first pass of the host is in (`Wslc`, `WslcRelay`, `WslcTests`; see W5 in
+[windows.md](windows.md#phase-wb-wsl-containers)).
 
 ## Why
 
 A WSL distro is a poor home for servers that outlive the UI. WSL stops
 a distro about 15 s after its last `wsl.exe`-started process ends, and
-a detached nvim does not count (checked 2026-12-12, see
-[Detach and reattach](windows.md#wsl-in-detail)). Fixing that from
-the app (hidden keep-alive `wsl.exe`, changing `.wslconfig`) would be a
-WSL workaround, and Neoplex is not the place for those.
+a detached nvim does not count (checked 2026-12-12 on WSL 2.7.3 with
+systemd: the orphaned nvim moves under systemd, whose services never
+count against WSL's idle shutdown). Fixing that from the app (hidden
+keep-alive `wsl.exe`, changing `.wslconfig`) would be a WSL workaround,
+and Neoplex is not the place for those.
 
 WSL containers (`wslc`, generally available since 2026-09-29) are made
 to be long-lived and managed: a named container, volumes, an image
 built from a file, and a CLI and API for starting processes in it. The
-idea: **one dev container that the user owns and Neoplex connects
-into**, the way it connects into a distro today.
+design: **one dev container that the user owns and Neoplex connects
+into.**
 
 ## The shape
 
@@ -39,8 +43,14 @@ wslc volume create neoplex-src
 ```
 
 ```powershell
-wslc run -d --name neoplex-dev --restart always -v neoplex-home:/home/dev -v neoplex-src:/src neoplex-dev sleep infinity
+wslc run -d --name neoplex-dev --restart always -p 127.0.0.1:7700-7709:7700-7709 -v neoplex-home:/home/dev -v neoplex-src:/src neoplex-dev sleep infinity
 ```
+
+- `-p 127.0.0.1:7700-7709:7700-7709` publishes ten ports on Windows'
+  loopback under the same numbers, one per nvim server Neoplex starts
+  there (TCP by default, below). Ports can only be published when the
+  container is created, so an existing container without them has to be
+  recreated (its volumes are kept). `--network host` isn't supported.
 
 - The image comes from a `Containerfile`: a base distro, nvim, git, the
   user's toolchains, `USER dev`, and `ENV` for PATH and the rest. The
@@ -65,27 +75,39 @@ wslc run -d --name neoplex-dev --restart always -v neoplex-home:/home/dev -v neo
   starts again (C7). Without it the container stays stopped until
   `wslc container start`.
 
-**Neoplex is only a client.** A third host type, Container, next to
-Native and Wsl, using the same stdio pattern as the Wsl host:
+**Neoplex is only a client.** The Container host, next to Native (and
+later Ssh), starts servers over `wslc exec -i`'s stdio and reaches them
+over TCP:
 
-| Job | Wsl host today | Container host |
-|---|---|---|
-| Start a server | `wsl.exe -d <distro> --exec … nvim --embed` | `wslc exec -i neoplex-dev nvim --embed` |
-| Reach a running server | `wsl.exe … nvim --clean --headless` + `relay.lua` | `wslc exec -i neoplex-dev nvim --clean --headless` + `relay.lua` |
-| Discovery | `discover.lua` over the same channel | the same |
-| Environment | ask the login shell (`Wsl.LoginAsync`) | none: the image sets it |
-| Clipboard | the app's `g:clipboard` provider over RPC | the same |
-| Addresses | `wsl://<distro>/<socket>` | `wslc://<container>/<socket>` |
-| Stopped target | `wsl.exe` boots the distro | any `wslc` call boots the session (about 3.5 s); `wslc container start neoplex-dev` (360 ms) if the container is still stopped |
+| Job | Container host |
+|---|---|
+| Start a server | `wslc exec -i neoplex-dev nvim --embed --listen 0.0.0.0:<port> --cmd "call serverstart()"`, on a free published port (`Wslc.NvimStartInfo`, `Wslc.FreePortAsync`) |
+| Reach a running server | `127.0.0.1:<port>`, plain TCP through the published port; a server on a Unix socket only through `wslc exec -i neoplex-dev nvim --clean --headless` + `relay.lua` (`WslcRelay`) |
+| Discovery | probe the published ports, or `discover.lua` over `exec` (not built yet) |
+| Environment | none to ask for: the image sets it |
+| Clipboard | the app's `g:clipboard` provider over RPC |
+| Addresses | `127.0.0.1:<port>`; `wslc://<container>/<socket>` (`NvimAddress.Wslc`) for the relay |
+| Stopped target | any `wslc` call boots the session (about 3.5 s); `wslc container start neoplex-dev` (360 ms) if the container is still stopped (`Wslc.EnsureRunningAsync`) |
 
-`NvimSession` sees a `Stream` either way, so the work is a new
-`NvimAddress` case, a start-info builder like `Wsl.DistroStartInfo`,
-and host plumbing in discovery and the switcher.
+**TCP by default (decided and tested 2026-12-12).** nvim has to listen
+on `0.0.0.0`: the forward arrives on the container's own interface, and
+a server on `127.0.0.1` inside gets nothing. With nothing listening, the
+forward still accepts on Windows and then drops the connection, so
+Neoplex asks nvim for an answer rather than trusting a connect. A TCP
+address works for every client, nvim.exe's own `:connect` included, and
+`:restart` keeps it. A container with no published ports falls back to
+the Unix socket and the relay, and Neoplex says so.
+
+`NvimSession` sees a `Stream` either way. The app takes
+`--container <name>` to start nvim in a container,
+`--server 127.0.0.1:<port>` (with `--container <name>` to say which
+container it is in) or `--server wslc://<container>/<socket>` to attach
+to one running there.
 
 ### The CLI, not the API
 
-Decided by C4: the host runs `wslc.exe` through `ProcessStream`, as the
-Wsl host runs `wsl.exe`. The reasoning, kept for the record:
+Decided by C4: the host runs `wslc.exe` through `ProcessStream`. The
+reasoning, kept for the record:
 
 `Microsoft.WSL.Containers` (NuGet) has what an in-process host needs:
 
@@ -102,9 +124,9 @@ But a `Session` is created from `SessionSettings(name, storagePath)`, so
 the app names its own session. The docs don't say whether it can join
 the CLI's `wslc-cli-<user>` session. If it can't, the app would own a
 container the user can't `wslc exec` into, which breaks "the user owns
-the container". So start by running `wslc.exe` through `ProcessStream`,
-as the Wsl host runs `wsl.exe`. Move to the API only if it can open the
-CLI's container and is measurably faster.
+the container". So start by running `wslc.exe` through `ProcessStream`.
+Move to the API only if it can open the CLI's container and is
+measurably faster.
 
 C4 answered this: the API can't join the CLI's session
 (`WSLC_E_SESSION_RESERVED`), and a session the app creates ends, with
@@ -116,8 +138,8 @@ Fixes:
 
 - **Servers meant to outlive the UI have a home** that is designed to
   stay up, instead of a distro that stops when its last terminal closes.
-- **No login-shell probing.** The environment is in the image, so the
-  `Wsl.LoginAsync` marker parsing isn't needed.
+- **No login-shell probing.** The environment is in the image, so there is
+  no shell to run and parse for nvim's path and `PATH`.
 - **Reproducible.** The `Containerfile` is the dev environment; a new
   machine is a `wslc build` away.
 - **Isolated from the user's distros**: a separate VM, and `.wslconfig`
@@ -144,7 +166,7 @@ Doesn't fix:
 |---|---|---|---|
 | C1 | Does a running container keep the session VM up past `session.idleTimeout` (default 30 s)? The docs don't define "idle". | If not, this has the same problem as the distro. Raising `idleTimeout` in `%LOCALAPPDATA%\wslc\settings.yaml` is then the user's documented setting, not an app workaround. | **Yes, passed.** See results. |
 | C2 | Is `wslc exec -i` stdio binary-safe, and what are its flags? | msgpack RPC needs a clean byte pipe. | **Yes, passed.** `-i -t -u -w -e --env-file -d` are now in `wslc exec -?`. See results. |
-| C3 | Latency and throughput against `wsl.exe` and TCP | The switcher and typing feel | The latency measurement already planned for W5, with `wslc exec` as a third row. First numbers are in the results. |
+| C3 | Latency and throughput of `wslc exec -i` | The switcher and typing feel | The latency measurement planned for W5, `wslc exec` against nvim.exe. First numbers are in the results. |
 | C4 | Can an API `Session` open a container the CLI created, and does an API container show in `wslc container list`? | Decides whether the API is ever usable without breaking user ownership | **No**: the CLI's session is reserved, and an API session dies with the app. See results. |
 | C5 | Does a Unix socket in the container work for the relay (`$XDG_RUNTIME_DIR` set, `serverlist()`)? | Discovery and `:restart` routing | **Yes, passed**, once the directory exists. See results. |
 | C6 | Bind-mount speed for a Windows folder | Whether Windows-side projects are usable | **Too slow**: as slow as `/mnt/c` in a distro. See results. |
@@ -312,7 +334,7 @@ The Container host runs `wslc.exe`, against the user's CLI session.
   The dev machine is on 3.0.5 since 2026-12-12.
 - Windows version and admin needs aren't stated in the docs.
 - Enterprises can turn WSL containers off or limit registries through
-  Intune, so the Wsl host stays the default and the Container host is an
+  Intune, so the Native host stays the default and the Container host is an
   option.
 
 ## Alternatives considered
@@ -325,17 +347,24 @@ The Container host runs `wslc.exe`, against the user's CLI session.
   Same pattern, and a Container host that takes the command as a
   setting covers them too. They bring their own VM and install.
 - **Hyper-V sockets straight to the container VM.** Same per-boot VM ID
-  and admin problems as for WSL (see [WSL in detail](windows.md#wsl-in-detail)).
+  and admin problems as for a WSL distro: the VM's ID only comes from admin-only calls (`hcsdiag list`) and changes every boot.
 
 ## Next step
 
-The tests support building the Container host on `wslc.exe`. Before
-the host, fix the setup as [The shape](#the-shape) now describes:
-`tini`, `/src` and `$XDG_RUNTIME_DIR` in the `Containerfile`,
-`--restart always`, and `nohup` rather than `exec -d`. Then finish C7
-on a real reboot: `neoplex-c7` is left in place for it. Remove it
-afterwards with `wslc container stop neoplex-c7` and
-`wslc container rm neoplex-c7`.
+The first pass of the Container host is built on `wslc.exe` and its
+tests pass against `neoplex-dev`. Left:
+
+- Fix the setup as [The shape](#the-shape) now describes: `tini`, `/src`
+  and `$XDG_RUNTIME_DIR` in the `Containerfile`, `--restart always`,
+  `-p 127.0.0.1:7700-7709:7700-7709` (so recreate `neoplex-dev`, which
+  has no published ports), and `nohup` rather than `exec -d`. Neoplex creates `$XDG_RUNTIME_DIR`
+  itself before the first start, so an image without it still works.
+- Finish C7 on a real reboot: `neoplex-c7` is left in place for it.
+  Remove it afterwards with `wslc container stop neoplex-c7` and
+  `wslc container rm neoplex-c7`.
+- Discovery per container in the switcher, New Window in a container,
+  first-run host choice, and the latency measurement (W5 in
+  [windows.md](windows.md#phase-wb-wsl-containers)).
 
 ## Sources
 

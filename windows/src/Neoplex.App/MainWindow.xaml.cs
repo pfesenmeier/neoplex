@@ -122,11 +122,11 @@ public sealed partial class MainWindow : Window
         Input.Focus(FocusState.Programmatic);
 
         string? nvim = null;
-        string? distro = _args.Server is null ? _args.Distro : null;
-        if (distro is not null)
+        string? container = _args.Server is null ? _args.Container : null;
+        if (container is not null)
         {
-            // A cold wsl.exe boots the VM and runs the login shell first.
-            ShowStatus($"Starting {distro}…");
+            // After a reboot the first wslc call boots the container session, and a stopped container needs starting.
+            ShowStatus($"Starting {container}…");
         }
         else if (_args.Server is null)
         {
@@ -155,10 +155,11 @@ public sealed partial class MainWindow : Window
         {
             Executable = nvim,
             Server = _args.Server,
-            Distro = distro,
+            // With --server, --container only says which container that server is in.
+            Container = _args.Container,
             PathPrefix = pathPrefix,
-            // The distro starts in its home, so relative paths are made full here.
-            Files = _args.Server is not null ? [] : distro is not null ? [.. _args.Files.Select(Path.GetFullPath)] : _args.Files,
+            // As given: in a container they are container paths, and Windows ones are dropped with a message.
+            Files = _args.Server is not null ? [] : _args.Files,
             Columns = cols,
             Rows = rows,
             AllowOlderNvim = _args.AllowOldNvim,
@@ -173,7 +174,7 @@ public sealed partial class MainWindow : Window
         try
         {
             var version = await _session.StartAsync();
-            Log.Write($"attached to nvim {version} at {_args.Server ?? (distro is not null ? "wsl://" + distro : nvim)} ({_session.Current?.Address})");
+            Log.Write($"attached to nvim {version} at {_args.Server ?? (container is not null ? "wslc://" + container : nvim)} ({_session.Current?.Address})");
             OnAttached();
             _session.SetFocus(_focused);
         }

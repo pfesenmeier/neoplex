@@ -1,4 +1,4 @@
-# Proposal: Neoplex for Windows (WinUI 3, C#, WSL)
+# Proposal: Neoplex for Windows (WinUI 3, C#, WSL containers)
 
 Status: **draft for discussion.** Nothing here is decided until it is
 recorded in the open questions at the end (WQ1–WQ21). Work starts once the
@@ -19,11 +19,13 @@ the way Rex is for the Mac. The **WinUI 3 Gallery** and Microsoft's
 **Intelligent Terminal** are the aspirations beyond it (see
 [Design aspirations](#design-aspirations-winui-3-gallery-and-intelligent-terminal)).
 
-One thing is new: **WSL is a first-class place to run nvim.** Most people
-who edit code on Windows with Neovim run it in WSL, and today that means
-a terminal. Neoplex for Windows should make "a window on an nvim in my
-Ubuntu distro" as easy as "a window on nvim.exe", including `:restart`,
-the server switcher, workspaces and the clipboard.
+One thing is new: **a WSL container is a first-class place to run
+nvim.** Most people who edit code on Windows with Neovim want a Linux
+toolchain, and today that means a terminal. Neoplex for Windows should
+make "a window on an nvim in my dev container" as easy as "a window on
+nvim.exe", including `:restart`, `:detach`, the server switcher,
+workspaces and the clipboard. WSL distros are not a host: see
+[WSL containers in detail](#wsl-containers-in-detail) for why.
 
 ## Why C# and WinUI 3
 
@@ -56,8 +58,10 @@ Considered and not recommended:
 - **A cross-platform UI (Avalonia, Electron, Tauri).** Not native, and
   against the point of the project.
 
-For reaching nvim in WSL, TCP and Hyper-V sockets were also considered;
-see [WSL in detail](#wsl-in-detail).
+For running nvim on Linux, WSL distros, SSH into a container and Docker
+or Podman were also considered; see
+[WSL containers in detail](#wsl-containers-in-detail) and
+[wslc.md](wslc.md#alternatives-considered).
 
 The cost of two implementations is drift. The answer is to make the
 protocol behavior a spec with shared fixtures, not a habit.
@@ -77,7 +81,7 @@ Neoplex.Core       (net11.0 class library, no WinUI; builds and tests on Linux)
   Input            KeyTranslator: Windows key events → nvim_input notation
   Nvim             NvimClient, NvimSession (restart/connect/detach),
                    clipboard provider, version check
-  Hosts            where an nvim runs and how to reach it: Native, Wsl, Ssh
+  Hosts            where an nvim runs and how to reach it: Native, Container, Ssh
                    (see below); transports; discovery per host
   Chrome           palette math and anything else that is pure logic
 
@@ -112,141 +116,138 @@ address carries where it lives.
 | Host | Start a server | Reach a running server | Discovery |
 |------|----------------|------------------------|-----------|
 | Native (`nvim.exe`) | `nvim --embed`, stdio pipes | named pipe `\\.\pipe\nvim.<pid>.0`, or `host:port` | `serverlist({info = true})`; without a server, enumerate `\\.\pipe\` for `nvim*` and probe |
-| WSL distro | `wsl.exe -d <distro> --cd <dir> -- <login shell> -lc 'exec nvim --embed'` | **relay**: `wsl.exe -d <distro> -- nvim --clean --headless -l relay.lua <socket>` (stdio ↔ Unix socket) | `serverlist({info = true})`; without a server, run `discover.lua` headless in the distro |
-| SSH | from a WSL server: nvim's own `:connect ssh://`; from `nvim.exe`: not supported by nvim (see [SSH](#ssh-for-wsl-and-for-remote-hosts)) | the address the `connect` event gives (inside the server that owns the tunnel) | SSH hosts from `~/.ssh/config` (Windows OpenSSH) |
+| WSL container | `wslc exec -i <container> nvim --embed --listen 0.0.0.0:<published port>` | `127.0.0.1:<port>`, plain TCP through the container's published port; a Unix socket only through the **relay**: `wslc exec -i <container> nvim --clean --headless` running `relay.lua` (stdio ↔ Unix socket) | `serverlist({info = true})`; without a server, probe the container's published ports |
+| SSH | from a container server: nvim's own `:connect ssh://`; from `nvim.exe`: not supported by nvim (see [SSH](#ssh-for-remote-hosts)) | the address the `connect` event gives (inside the server that owns the tunnel) | SSH hosts from `~/.ssh/config` (Windows OpenSSH) |
 
-Addresses are written with their host, e.g. `wsl://Ubuntu/run/user/1000/nvim.4242.0`,
-so a `restart` or `connect` event from a WSL server (which names a Linux
-path) is routed back through that distro's relay automatically. Native
-addresses stay bare, so they match what `:connect` prints.
+Native addresses and container servers' TCP addresses stay bare, so they
+match what `:connect` prints and any client can use them. Only a Unix
+socket inside a container needs its host written in, e.g.
+`wslc://neoplex-dev/tmp/run-dev/nvim.4242.0`, so a `restart` or `connect`
+event that names one is routed through that container's relay.
 
-## WSL in detail
+## WSL containers in detail
 
-WSL2 is a VM, and nvim's own addresses inside it are Unix sockets, which
-Windows cannot reach. Windows has AF_UNIX sockets, and on WSL1 a Windows
-process could connect to a socket a Linux process made under `/mnt/c`,
-but that interop never came to WSL2 (a long-standing open WSL issue),
-and the `\\wsl.localhost\` share does not expose sockets either. The
-ways across that do exist, and why the relay below is the default:
+Linux-side nvim runs in a **WSL container** (`wslc`, generally available
+since 2026-09-29), not in a WSL distro. The exploration, its tests (C1–C7)
+and the measurements behind each point below are in [wslc.md](wslc.md).
 
-| Way across | Works natively? | Trade-off |
-|------------|-----------------|---------------------|
-| **TCP over localhost** (`nvim --listen 127.0.0.1:<port>`, reached through WSL's localhost forwarding or mirrored networking) | Yes | nvim's RPC has no authentication or token. A Unix socket sits in nvim's 0700 run directory, so only your user can connect; a loopback port is open to every local user and process. On a single-user machine that difference is close to nothing: WSL and Windows have no boundary between processes of the same user (interop runs any `.exe` from Linux, `/mnt/c` is your files, and `wsl.exe -u root` needs no password), so a port adds nothing against code running as you. It matters on shared machines. The fit worry, that `:restart` would drop the TCP address, turned out not to hold (below). **The default for servers Neoplex starts, since 2026-12-12**: it is the only way across that every client already speaks, nvim.exe's own `:connect` included. |
-| **Hyper-V sockets** (`AF_HYPERV` on Windows, `AF_VSOCK` in the VM), the channel `wsl.exe` and Docker Desktop use | Yes, at the platform level | nvim cannot listen on vsock, so a relay inside the distro is needed anyway. The Windows side also needs the VM's ID and a service GUID registered under HKLM, which needs admin rights. **Checked 2026-12-12:** the WSL VM is not a normal Hyper-V VM. Its ID comes only from `hcsdiag list` or `HcsEnumerateComputeSystems` (both need admin), it changes every time WSL boots, and a listener on the wildcard VM ID gets no connections from it (wsld's notes). Podman's `podman system hyperv-prep` shows a one-time-admin pattern (HKLM entries plus Hyper-V Administrators membership), but the per-boot VM ID still rules this out. |
-| **AF_UNIX interop** | WSL1 only | Not available on WSL2. |
-| **SSH** to an `sshd` in the distro (over WSL's localhost forwarding), carrying `nvim --embed` or the relay | Yes, once `sshd` is set up | Authenticated, and the same path as a real remote host, but needs `sshd`, keys and a port in every distro, and cannot boot a stopped distro. See [SSH](#ssh-for-wsl-and-for-remote-hosts). |
-| **Relay over `wsl.exe` stdio** | Yes | Reuses a channel Windows already sets up and protects, needs no admin rights, ports or installs, and keeps nvim's own addresses working. The same pattern as the `npiperelay` ssh-agent bridges, in the other direction. But `wsl://` is Neoplex's own scheme, so only Neoplex can use it: nvim.exe's `:connect` checks the address itself before handing it to the UI (`E6102`), and can't reach a Unix socket in the VM. Kept for servers Neoplex didn't start. |
+Why a container and not a distro: a distro is a poor home for servers
+that outlive the UI. WSL stops a distro about 15 s after its last
+`wsl.exe`-started process ends, and a detached nvim doesn't count
+(checked 2026-12-12), so `:detach` would only work while something else
+holds the distro. A container is made to stay up: it is named, keeps its
+data in volumes, is built from a `Containerfile`, and a running container
+keeps its session up with no client attached (C1). Supporting distros as
+well would mean a login-shell probe, path translation for `/mnt/c` and
+`\\wsl.localhost`, and keep-alive workarounds, all for a host that can't
+keep a detached server. Neoplex supports containers only.
+
+**The user owns the container.** Neoplex documents a setup (a
+`Containerfile`, two volumes, `wslc run -d --name neoplex-dev --restart
+always -p 127.0.0.1:7700-7709:7700-7709 …`, see
+[The shape](wslc.md#the-shape)) but never creates, builds
+or removes a container. Neoplex is only a client.
 
 So:
 
-- **Starting a server** goes through `wsl.exe` with stdio pipes, exactly
-  like `--embed` on the Mac. `wsl.exe` carries stdin/stdout over the VM
-  boundary. Run nvim under the user's login shell (as
-  `LoginEnvironment` does on the Mac), so `PATH`, `mise`/`asdf` shims and
-  `XDG_*` are right. nvim gets `--listen 127.0.0.1:0` (a free loopback
-  port, which Windows reaches through WSL's localhost forwarding) and
-  `--cmd "call serverstart()"` (its default Unix socket too, so clients
-  and discovery inside the distro still find it). `v:servername` is the
-  TCP address. `NvimClient.Options.DistroListen = null` turns this off.
-- **Reaching it from Windows** is plain TCP, so it works from any client:
-  `:connect 127.0.0.1:<port>` typed into nvim.exe moves a window to the
-  distro with nvim's own rules, `restart` events carry a TCP address
-  (a new free port each time, since argv says port 0), and `--server`
-  takes it as is. The server says which distro it is in
-  (`WSL_DISTRO_NAME`, from `attach.lua`), so paths are still translated.
-  Two WSL details found on the way: the port shows up on Windows a moment
-  after nvim opens it, and nvim's `:connect` checks only once
-  (`NvimClient.WaitUntilReachableAsync` waits for it); and after the
-  server dies, WSL's forwarder still accepts connections on Windows,
-  then closes them, so detach vs crash is told by sending
-  `nvim_get_mode` and waiting for an answer, not by connecting.
-- **Servers Neoplex didn't start** (Unix socket only) go through a
-  **relay**: a few lines of Lua run by stock nvim (`nvim -l`) in the
-  distro, piping its stdin/stdout to the Unix socket with `vim.uv`. No
-  `socat`, nothing to install, works on any distro that has nvim. The
-  relay is just a transport: `NvimSession` sees a `Stream` either way.
-  Only Neoplex understands its `wsl://` addresses.
-- **Checked (2026-12-12, nvim 0.13.0 in Ubuntu 24.04):** the `restart`
-  event carries whatever address the old server listened on. nvim starts
-  the new server with the old argv, `--listen` included, after the old
-  one has let go of it:
-
-  | Old server | `restart` address | `chan_config` |
-  |---|---|---|
-  | `--embed` (default listen) | a new default socket, `$XDG_RUNTIME_DIR/nvim.<newpid>.0`; the old one is gone | `{detach = false}` |
-  | `--embed --listen 127.0.0.1:<port>` | the same `127.0.0.1:<port>` | `{detach = false}` |
-  | `--embed --listen /custom.sock` | the same path (also with `:restart!`) | `{detach = false}` |
-  | `--headless --listen <tcp or path>` | the same address | `{detach = true}` |
-
-  A headless server comes back as `--embed` (nvim swaps the flag), so it
-  waits for the UI to attach before reading its config, as on `nvim.exe`.
-  So the TCP opt-in follows `:restart` with no relay: a server started on
-  `127.0.0.1:<port>` comes back on the same port, and Windows reaches it
-  through WSL's localhost forwarding (checked under the default NAT
-  networking). The default `wsl.exe`-stdio server needs the relay after
-  its first `:restart`, since its new address is a Unix socket in the
-  distro. `:connect`, `serverlist()` and discovery still hand out Unix
-  addresses either way. Also seen: `wsl.exe -- nvim` without a login
-  shell doesn't find an nvim in `~/.local/bin`, which confirms the
-  login-shell start.
-- **Detach and reattach.** A detached server does **not** keep the
-  distro alive on its own. **Checked 2026-12-12 (WSL 2.7.3, systemd
-  on):** nvim was started through `wsl.exe` and the `wsl.exe` was then
-  killed, which is what `ProcessStream.Dispose` does after a detach. The
-  distro was still running at 10 s and had stopped by 20 s, taking nvim
-  with it. The orphaned process moves under systemd (PID 1), and WSL's
-  idle shutdown only counts processes under its own init; systemd
-  services never count. A detached server survives only while something
-  else holds the distro (an open WSL terminal, another `wsl.exe`), or
-  when the user sets `instanceIdleTimeout=-1` in `.wslconfig`. Keeping
-  the distro up is not Neoplex's job. [wslc.md](wslc.md) explores a dev
-  container as the place where servers are meant to outlive the UI.
-  `wsl --shutdown` or a Windows restart ends a server; discovery just
-  stops listing it. A dropped relay looks like a lost socket, and the "is the
-  server still alive?" check (M4b's `:detach` vs crash rule) runs inside
-  the distro through the relay's exit status or a second probe.
+- **Starting a server** is `wslc exec -i <container> nvim --embed`, stdio
+  pipes, exactly like `--embed` on the Mac. `wslc exec -i` is a clean
+  byte pipe both ways (C2). The environment is the image's (`USER`,
+  `ENV`), so there is no login shell to ask. Code: `Wslc` and
+  `NvimClient.Options.Container`; the app takes `--container <name>`.
+- **TCP by default (decided 2026-12-12, WQ7).** The container is created
+  with a range of ports published on Windows' loopback under the same
+  numbers (`-p 127.0.0.1:7700-7709:7700-7709`). Neoplex reads them from
+  `wslc container inspect`, picks one no nvim answers on, and starts
+  nvim with `--listen 0.0.0.0:<port>` plus `--cmd "call serverstart()"`
+  (its default Unix socket too, for clients inside the container). Its
+  address on Windows is `127.0.0.1:<port>`, so every client can reach it,
+  nvim.exe's own `:connect` included, and no relay or custom address is
+  involved. Checked 2026-12-12 on WSL 3.0.5:
+  - nvim must listen on `0.0.0.0`: the forward arrives on the
+    container's own interface, so a server on `127.0.0.1` inside gets
+    nothing. nvim reports `0.0.0.0:<port>`, which Neoplex reads as
+    `127.0.0.1:<port>`.
+  - Host networking (`--network host`) isn't supported by `wslc`, and
+    ports can only be published when the container is created.
+  - With nothing listening, the forward still accepts on Windows and
+    then drops the connection. So detach vs crash is told by sending
+    `nvim_get_mode` and waiting for an answer, not by connecting.
+  - A loopback port is open to every local user and process, unlike a
+    Unix socket in a 0700 directory. On a single-user machine that adds
+    nothing against code running as you; it matters on shared machines.
+  - Two windows starting at the same moment can pick the same port; the
+    second nvim then fails to listen and says so.
+- **The relay is the fallback**, for a container that publishes no ports
+  (Neoplex says so on stderr) and for servers someone else started on a
+  Unix socket: a few lines of Lua run by the container's stock nvim
+  (`nvim --clean --headless`, the script passed on the command line),
+  piping its stdin/stdout to the Unix socket with `vim.uv`, over
+  `wslc exec -i`. No `socat`, nothing to install. `NvimSession` sees a
+  `Stream` either way. Code: `WslcRelay`, `ProcessStream`. Such a socket
+  is written `wslc://<container>/<socket>`, which only Neoplex
+  understands: nvim.exe's `:connect` checks the address itself (`E6102`).
+  Neoplex creates `$XDG_RUNTIME_DIR` (`mkdir -p -m 700`) before the first
+  start, since nothing in a container does and the socket needs it (C5).
+- **`:restart`** carries whatever address the old server listened on
+  (checked 2026-12-12, nvim 0.13.0): a server started with
+  `--listen 0.0.0.0:<port>` comes back on the same port, so a TCP server
+  stays TCP. An `--embed` server without `--listen` comes back on a new
+  default socket, `$XDG_RUNTIME_DIR/nvim.<newpid>.0`, reached through the
+  relay. A loopback address from a container server is that container's
+  own port, so Neoplex keeps knowing which container the server is in.
+- **Detach and reattach.** A detached server lives as long as the
+  container. A process outlives a killed `wslc.exe` client (C2), and a
+  running container keeps the session up (C1). An `exec` client may keep
+  the Windows end of stdout open while nvim runs, so a `:detach` of an
+  embedded server is told by the `neoplex.detached` notice from
+  `attach.lua`, and Neoplex ends the connection itself. Over TCP a server
+  that still answers was detached; through the relay, the relay's exit
+  status says whether the socket still listens.
+- **Reboot and log-off end every server.** The containers and their
+  volumes stay; `--restart always` containers come back once a `wslc`
+  call starts the session again (C7). Neoplex handles a stopped
+  container: it shows "Starting <container>…", runs `wslc container
+  start`, then connects. The first call after a reboot pays for the
+  session's boot (about 3.5 s).
 - **Clipboard comes for free.** Neoplex already installs a
   `g:clipboard` provider that calls back into the GUI
-  (`ClipboardProvider`). Through the relay that is the Windows clipboard,
-  so `"+y` in WSL just works, with no `win32yank`, `clip.exe` or OSC 52.
-  Normalize CRLF on the way in.
-- **Paths.** Opening `\\wsl.localhost\Ubuntu\home\me\x.rs` from Explorer
-  picks the Ubuntu host and opens `/home/me/x.rs`. Opening `C:\src\x.rs`
-  in a WSL window becomes `/mnt/c/src/x.rs` (translated in-process with
-  the same rules as `wslpath`, not by spawning it), with a one-time note
-  that files across the 9P boundary are slow for big repos.
-- **Distros** come from `wsl.exe --list --quiet` (its output is UTF-16LE,
-  a known trap) or the `Lxss` registry key. The switcher and sidebar
-  group servers by host, then by repo.
-- **First launch latency.** A cold `wsl.exe` can take a second or two to
-  boot the VM. Show the window and its chrome at once with a quiet
-  "Starting Ubuntu…" state, never a blank or frozen window.
-- **Default host.** First run asks: "Run Neovim in Windows or in WSL
-  (Ubuntu)?", remembered as the default, overridable per window
-  (New Window ▸ Ubuntu) and per workspace.
+  (`ClipboardProvider`). Through `wslc exec` that is the Windows
+  clipboard, so `"+y` in the container just works, with no `win32yank`,
+  `clip.exe` or OSC 52. Normalize CRLF on the way in.
+- **Paths.** Projects live in a named volume (`/src`), which Windows
+  can't see: there is no `\\wsl.localhost` equivalent. A Windows folder
+  bind-mounted in is about 300 times slower for `git status` (C6), so
+  Neoplex doesn't translate Windows paths. Container paths are passed as
+  they are; a Windows path (Explorer, drag and drop) is dropped with a
+  message.
+- **First launch latency.** A bare `wslc exec` takes about 200 ms; an
+  attach over it about 240 ms (C3). Show the window and its chrome at
+  once with a quiet "Starting neoplex-dev…" state, never a blank or
+  frozen window.
+- **Default host.** First run asks: "Run Neovim in Windows or in a WSL
+  container?", remembered as the default, overridable per window
+  (New Window ▸ neoplex-dev) and per workspace. Enterprises can turn WSL
+  containers off through Intune, so the Native host stays the default.
 
-### SSH, for WSL and for remote hosts
+### SSH, for remote hosts
 
-SSH into the distro is a reasonable alternative to the `wsl.exe` relay,
-and worth designing for because the code is almost the same.
-
-**Neovim's own `:connect ssh://` doesn't fit WSL.** Neovim 0.13's
-`remote-ssh` (`:help remote-ssh`) needs `ControlMaster` multiplexing,
-which Win32-OpenSSH lacks, so nvim says it is not supported from
-`nvim.exe` at all. It also runs the remote nvim as
+**Neovim's own `:connect ssh://` doesn't work from `nvim.exe`.** Neovim
+0.13's `remote-ssh` (`:help remote-ssh`) needs `ControlMaster`
+multiplexing, which Win32-OpenSSH lacks, so nvim says it is not supported
+from `nvim.exe` at all. It also runs the remote nvim as
 `NVIM_APPNAME=nvim-remote` and overwrites `~/.config/nvim-remote/` with a
-copy of the *local* config. That is right for a server you visit, and
-wrong for a distro where the user already keeps their real config.
+copy of the *local* config, which is right for a server you visit and
+wrong for a machine where the user keeps their real config.
 
 **Neoplex running `ssh` itself does fit.** The relay design doesn't care
-what launches it. The Wsl host starts processes through
-`wsl.exe -d <distro> --`; an Ssh host would start the same commands
+what launches it. The container host starts processes through
+`wslc exec -i <container>`; an Ssh host would start the same commands
 through `ssh -T -o BatchMode=yes <host> --`:
 
 - start a server: `ssh … <login shell> -lc 'exec nvim --embed'`, stdio
   as now;
-- reach a running one: `ssh … nvim --clean --headless -l relay.lua
-  <socket>`, the same relay;
+- reach a running one: `ssh … nvim --clean --headless` with the relay;
 - discovery: `discover.lua` headless over the same channel.
 
 One process per connection means no multiplexing is needed, so
@@ -259,37 +260,18 @@ git-repo all turn `ControlMaster` off on Windows. An in-process SSH
 library (SSH.NET) does fix it: one connection carries many exec
 channels, so the relay and discovery share one handshake. SSH.NET has
 no Unix-socket forwarding (`direct-streamlocal`), which the relay makes
-unnecessary; libssh2 has it if it is ever needed. WSL over SSH is
-then just a host in `~/.ssh/config`, e.g. `Host ubuntu-wsl` →
-`localhost:2222`, and needs no WSL-specific code.
-
-| | `wsl.exe` relay | SSH |
-|--|--|--|
-| Setup in the distro | none | `openssh-server`, a port other than Windows' own `sshd` on 22, `ListenAddress 127.0.0.1` (with mirrored networking, `sshd` is otherwise on the LAN), a key in `authorized_keys`, and `sshd` started on boot (systemd) |
-| Starting a stopped distro | yes, `wsl.exe` boots the VM | no: something must run `wsl.exe` first, and keep the distro alive. An `sshd` session does not: systemd services never count against WSL's idle shutdown (Microsoft's systemd announcement; WSL issue #13291 reports WSL stopping `sshd` itself) |
-| Who can connect | your Windows user (it's your `wsl.exe`) | anyone with the key, on a port every local process can reach |
-| Login environment | run the login shell explicitly | the same (`ssh host cmd` runs a non-login shell) |
-| Latency and throughput | Hyper-V socket inside `wsl.exe` | TCP over the WSL network plus encryption; measure both in W5 |
-| Reach beyond WSL | none | Linux VMs, servers, dev containers, Dev Box: the same code |
-| Clipboard, paths, `:restart` routing | through the host-qualified address | the same, with `ssh://<host>/…` addresses |
+unnecessary; libssh2 has it if it is ever needed.
 
 **So:**
 
-- **WSL default stays the `wsl.exe` relay:** zero setup and it can boot
-  the distro. SSH needs both a running distro and a server inside it,
-  which is exactly what first-run should not ask a WSL user to build.
 - **Build the Ssh host as Neoplex-run `ssh` with the shared relay**, not
   as a wrapper around nvim's `:connect ssh://`. That gives `nvim.exe`
-  users remote hosts at all, which nvim alone can't on Windows. A user
-  who prefers SSH for a distro (e.g. they already run `sshd` there, or
-  want one setup for WSL and their Linux box) points an SSH host at it;
-  the app lists it next to the distro, with a note if both name the
-  same distro.
-- **`:connect ssh://` still works from a WSL server.** There `ssh` is
-  Linux OpenSSH with `ControlMaster`, and the tunnel's local socket is in
-  the distro, which the relay reaches. Neoplex doesn't intercept it; the
-  `connect` event's address is routed back through the distro like any
-  other.
+  users remote hosts at all, which nvim alone can't on Windows.
+- **`:connect ssh://` still works from a container server.** There `ssh`
+  is Linux OpenSSH with `ControlMaster`, and the tunnel's local socket is
+  in the container, which the relay reaches. Neoplex doesn't intercept
+  it; the `connect` event's address is routed back through the container
+  like any other.
 - **Typed `:connect ssh://` on `nvim.exe`** fails in nvim with its own
   error. Whether Neoplex should catch the `connect` request and run it
   through its Ssh host instead is open question WQ15.
@@ -340,7 +322,7 @@ What to take from it:
 - **Settings.** A full page inside the window, not a dialog, laid out
   like Notepad's: Fluent setting cards and expanders for app theme, font
   (family, style, size, with a live preview), backdrop, keyboard, and
-  the WSL host. A back arrow returns to the editor.
+  the container host. A back arrow returns to the editor.
 - **Typography and controls.** Segoe UI Variable for the chrome, Fluent
   icons (Segoe Fluent Icons), WinUI's default control styles, rounded
   corners, and the system accent color for focus and selection in the
@@ -465,8 +447,7 @@ buffer.
   trip lossless; a WYSIWYG editor that re-serializes Markdown would
   rewrite `*` as `_` and renumber lists.
 - **Images and links on other hosts.** A relative image in a buffer on
-  `nvim.exe` loads from disk; in WSL from `\\wsl.localhost\<distro>\…`;
-  over SSH Neoplex asks nvim for the bytes (`vim.fn.readblob`) and
+  `nvim.exe` loads from disk; in a container or over SSH Neoplex asks nvim for the bytes (`vim.fn.readblob`) and
   answers WebView2's `WebResourceRequested`. A link to another `.md`
   file is `:edit` in nvim; a web link follows `gx` (below).
 - **Colors and fonts** come from the colorscheme's highlight groups
@@ -495,8 +476,8 @@ disturbing it.
   (`%LOCALAPPDATA%\Neoplex\WebView2`), so sign-ins persist; an
   InPrivate option for a window (open question WQ19).
 - **Local servers.** `localhost` in a page is Windows' localhost. A
-  server in WSL2 is reached through WSL's localhost forwarding (on by
-  default) or mirrored networking. A `localhost` URL from an SSH server
+  server in a container is reached only on a port the user published
+  (`wslc run -p 127.0.0.1:<port>:<port>`). A `localhost` URL from an SSH server
   means the remote machine, so Neoplex's Ssh host should offer to
   forward the port (`ssh -L`) and rewrite the URL (open question WQ20).
 - **Security.** Pages get no host objects (`AddHostObjectToScript` is
@@ -509,8 +490,8 @@ disturbing it.
 
 Since nvim 0.10, `gx` finds the URL or path under the cursor and calls
 `vim.ui.open()`, which starts the system handler (the default browser,
-through the Windows shell on `nvim.exe`, through `wslview` or similar
-in WSL). `vim.ui.open`
+through the Windows shell on `nvim.exe`, through `xdg-open` or nothing
+in a container). `vim.ui.open`
 is a plain Lua function meant to be replaced, so `neoplex.nvim`
 replaces it, but only while a Neoplex UI is attached to this server and
 only for web URLs:
@@ -540,8 +521,8 @@ end
   system browser; `vim.g.neoplex_gx = 'system'` swaps the two. Files
   and other schemes keep going to the system handler.
 - `file://` and paths to `.html` files open in the browser view too,
-  with the path translated for the host (`wslpath -w` style for WSL,
-  through `WebResourceRequested` over SSH).
+  read through `WebResourceRequested` for a container or SSH host,
+  whose files Windows can't open.
 - Check `gx`'s code in the supported nvim (0.13) before relying on
   `nil, nil`: in 0.10 it only reads the error, and in later versions it
   may wait on the returned process.
@@ -680,7 +661,7 @@ handle this instead of leaving it to each user:
   line above. Show the result in settings (Fluent setting card:
   "Terminal: ConPTY 1.24 (bundled)" or "System ConPTY: `:terminal`
   output may be garbled", with a fix button).
-- **WSL is unaffected.** nvim in a distro uses Linux ptys. This applies
+- **Containers are unaffected.** nvim in a container uses Linux ptys. This applies
   only to the Native host.
 - **Users can opt out**, e.g. to use their own `conpty.dll` next to
   `nvim.exe`, which wins because the application directory comes before
@@ -848,7 +829,7 @@ the first flush, detach vs crash), and the minimal switcher. Check what
 `:restart` does on `nvim.exe` (named pipes, `stdpath('run')`) before
 porting assumptions; `:connect ssh://` is not supported there by nvim
 (Win32-OpenSSH has no `ControlMaster`), see
-[SSH](#ssh-for-wsl-and-for-remote-hosts). *Exit:* the M4b exit test
+[SSH](#ssh-for-remote-hosts). *Exit:* the M4b exit test
 on `nvim.exe`.
 
 Status (2026-12-12): first pass in, not yet tried by hand.
@@ -859,9 +840,9 @@ Status (2026-12-12): first pass in, not yet tried by hand.
   before reading its config, so the socket attach is what lets it start.
   It is not a child of the old nvim that Neoplex has to keep alive.
 - Transports: `NvimAddress` parses nvim's pipe form (`//./pipe/name`,
-  also `\\.\pipe\name`), `host:port` and Unix socket paths; `wsl://` and
-  `ssh://` are recognised and refused with a reason until W5 and the
-  Ssh host. Pipes are opened overlapped, so the reader thread's read
+  also `\\.\pipe\name`), `host:port` and Unix socket paths; `wslc://`
+  (W5) and `ssh://` are recognised, and `ssh://` is refused with a reason
+  until the Ssh host. Pipes are opened overlapped, so the reader thread's read
   and another thread's write don't wait for each other. A new pipe is
   retried for 10s after `:restart` and 2s after `:connect`.
 - `NvimSession` (Neoplex.Core) ported from the Mac with the same rules:
@@ -897,84 +878,79 @@ Status (2026-12-12): first pass in, not yet tried by hand.
 
 > **Gate WA:** Neoplex is your Windows editor for a day, with nvim.exe.
 
-### Phase WB: WSL
+### Phase WB: WSL containers
 
-**W5. WSL host (L).** First, the `restart` address check from
-[WSL in detail](#wsl-in-detail). Then distros, starting nvim under the login shell,
-the Lua relay, host-qualified addresses, `restart`/`connect` routed back
-through the relay, discovery per distro, path translation for Explorer
-and drag and drop, the "Starting Ubuntu…" state, first-run host choice,
-and the clipboard through WSL. Measure keystroke-to-flush latency
-through the relay against `nvim.exe`, and through SSH to the same distro
-for comparison; the budget is under 2 ms added at
-the median. *Exit:* the M4b exit test against an nvim in Ubuntu;
-`:restart` ten times there; `:detach`, close Neoplex, reopen from the
-switcher, same session; `"+y` in WSL pastes into Notepad; a terminal
-`nvim --server <socket> --remote-ui` inside the distro sees the same
-session.
+**W5. Container host (L).** A user-owned WSL container reached through
+`wslc exec -i` ([WSL containers in detail](#wsl-containers-in-detail),
+[wslc.md](wslc.md)): starting nvim in it, the Lua relay, `wslc://`
+addresses, `restart`/`connect` routed back through the relay, a stopped
+container started on demand with a "Starting <container>…" state,
+discovery per container, first-run host choice, and the clipboard
+through `exec`. Measure keystroke-to-flush latency through `wslc exec`
+against `nvim.exe`; the budget is under 2 ms added at the median.
+*Exit:* the M4b exit test against an nvim in the container; `:restart`
+ten times there; `:detach`, close Neoplex, reopen from the switcher,
+same session; `"+y` in the container pastes into Notepad; a terminal
+`nvim --server <socket> --remote-ui` inside the container
+(`wslc exec -it neoplex-dev …`) sees the same session.
 
-Status (2026-12-12): the `restart` address check is done; the results
-are in [WSL in detail](#wsl-in-detail). `:restart` keeps a `--listen`
-address and gives a default-listen server a new default socket, so the
-relay is needed from the first `:restart` of a stdio-started server,
-and the TCP opt-in needs no relay for restarts.
-- The relay is in: `Sources/NeoplexCore/Lua/relay.lua`, run by the
-  distro's own nvim (`--clean --headless --cmd "lua loadstring(…)"`, the
-  script and socket path passed base64 on the command line, so nothing
-  is installed and no quoting can break). It retries the connect inside
-  the distro, writes one `K` byte once connected (or a reason on stderr
-  and exit 2), then copies bytes both ways. When the server closes the
-  socket it exits 3 if the address still accepts connections (a
-  `:detach`) and 0 if not, which is how Windows tells detach from crash
-  without Linux pids.
-- `wsl://<distro>/<path>` now connects (`WslRelay`, `ProcessStream`).
-  nvim's path is looked up once per distro through the login shell
-  (`$SHELL -l -i -c 'command -v nvim'`), then run with `wsl.exe --exec`,
-  so a connection costs no shell startup. Unix addresses in `restart`
-  and `connect` events from a WSL server are qualified back to
-  `wsl://<distro>/…`; TCP ones stay bare. The app's `--server wsl://…`
-  goes through the same path but has not been tried by hand.
-- Tested (`WslRelayTests`, against Ubuntu-24.04): attach, `:restart`
-  back through the relay, `:detach` then reattach, a killed server
-  reported as lost, a missing socket's reason, raw RPC through the relay.
-- Starting nvim in a distro: `Neoplex --wsl <distro>` (and
-  `NvimClient.Options.Distro`). One login-shell run per distro
-  (`$SHELL -l -i`, cached) gives nvim's path and the login environment,
-  kept as the difference from what `wsl.exe --exec` gives a program,
-  minus per-session variables like `WSL_INTEROP`. nvim then runs as
-  `wsl.exe --cd ~ --exec /usr/bin/env K=V… <nvim> --embed`, so no shell
-  sits between it and the stdio pipes. Windows paths (command-line files,
-  drops, `:drop` from Explorer) are translated in-process: `C:\x` to
-  `/mnt/c/x`, `\\wsl.localhost\<distro>\…` and `\\wsl$\<distro>\…` to the
-  Linux path; another distro's share is refused with a message. The
-  window shows "Starting <distro>…" until the attach (about 5s from a
-  cold VM in the smoke test, most of it the login shell).
-- Found on the way: wsl.exe keeps the Windows end of stdout open until
-  the Linux process exits, even if that process closed it. So an embedded
-  distro server's `:detach` never looks like EOF. `attach.lua` now also
-  sends `neoplex.detached` from `UILeave` for its own channel (shared
-  with the Mac, which ignores it), and a distro child ends the connection
-  itself 300ms later unless VimLeave came first. The rpc reader stays
-  blocked on the pipe until that nvim exits; nothing waits for it.
-- Tested (`WslRelayTests`): start in the distro with a Windows file,
-  login PATH, two `:restart`s through the relay (owned, so closing quits
-  them), `:detach` of an embedded server then reattach by its `wsl://`
-  address; `ParseLogin` and the path rules without WSL. Smoke-tested in
-  the app with a file from `C:\`.
-- TCP by default for servers Neoplex starts in a distro (WQ7, decided
-  2026-12-12; see [WSL in detail](#wsl-in-detail)), so moving between
-  hosts is nvim's own `:connect` with a TCP address. Tested
-  (`WslRelayTests`): the embedded server's address is TCP and it also
-  has its Unix socket, two `:restart`s come back on TCP with both, and
-  nvim.exe `:connect`s to a distro server, `:detach` is told from a
-  crash over TCP.
-- Next: discovery per distro in the switcher (listing each server's TCP
-  address), New Window in a distro, first-run host choice, and the
-  latency measurement (TCP through WSL's forwarding against the relay
-  and nvim.exe).
+Status (2026-12-12): first pass in. A WSL distro host was built first
+and then removed the same day, because a distro stops about 15 s after
+its last `wsl.exe` client and takes detached servers with it; see
+[WSL containers in detail](#wsl-containers-in-detail).
+- The relay: `Sources/NeoplexCore/Lua/relay.lua`, run by the
+  container's own nvim (`--clean --headless --cmd "lua loadstring(…)"`,
+  the script and socket path passed base64 on the command line, so
+  nothing is installed and no quoting can break). It retries the connect
+  inside the container, writes one `K` byte once connected (or a reason
+  on stderr and exit 2), then copies bytes both ways. When the server
+  closes the socket it exits 3 if the address still accepts connections
+  (a `:detach`) and 0 if not, which is how Windows tells detach from
+  crash without Linux pids.
+- `wslc://<container>/<path>` connects (`WslcRelay`, `ProcessStream`).
+  Unix addresses in `restart` and `connect` events from a container
+  server are qualified back to `wslc://<container>/…`; TCP ones stay
+  bare. The app's `--server wslc://…` goes through the same path.
+- Starting nvim in a container: `Neoplex --container <name>` (and
+  `NvimClient.Options.Container`) runs `wslc exec -i <name> nvim --embed`
+  with the image's environment. Before the first start or relay per
+  container, Neoplex runs `mkdir -p -m 700 "$XDG_RUNTIME_DIR"` in it; if
+  that fails it runs `wslc container start` and tries once more.
+  Container paths (command-line files, drops) are passed as they are;
+  Windows paths are dropped with a message.
+- TCP by default (WQ7): the server gets `--listen 0.0.0.0:<port>` on a
+  free port the container publishes under the same number
+  (`Wslc.PublishedPortsAsync`, `FreePortAsync`), and its address is
+  `127.0.0.1:<port>`. `NvimAddress.Qualify` reads `0.0.0.0:<port>` as
+  `127.0.0.1:<port>`. `NvimSession` carries the container across a
+  `:restart` or `:connect` to a loopback port, and `--container` with
+  `--server` names the container of a server reached by port.
+  `Options.ContainerTcp = false` turns this off.
+- An embedded server's `:detach`: `attach.lua` sends `neoplex.detached`
+  from `UILeave` for its own channel (shared with the Mac, which ignores
+  it), and a container child ends the connection itself 300 ms later
+  unless VimLeave came first, in case `wslc.exe` keeps the Windows end of
+  stdout open.
+- Tested (`WslcTests`, against `neoplex-dev` on WSL 3.0.5, or
+  `NEOPLEX_TEST_CONTAINER`): attach through the relay, `:restart` back
+  through it, `:detach` then reattach, a killed server reported as lost,
+  a missing socket's and a missing container's reasons, raw RPC through
+  the relay, start in the container with a container file (a Windows
+  file dropped), two `:restart`s of an embedded server (owned, so
+  closing quits them), and `:detach` of an embedded server then reattach
+  by its address. With `NEOPLEX_TEST_CONTAINER` set to a container
+  that publishes ports (a scratch `neoplex-porttest` with 7700–7703),
+  those same tests run over TCP, plus: two servers get two ports,
+  `:restart` comes back on the same port, and nvim.exe `:connect`s to a
+  container server by port, with `:detach` told from a crash. The relay
+  path for an embedded server is forced in one test either way. The
+  address, port-map and path rules are tested without a container.
+- Next: discovery per container in the switcher, New Window in a
+  container, first-run host choice, the latency measurement (`wslc exec`
+  against nvim.exe), and finishing C7 on a real reboot.
 
-> **Gate WB:** a week of daily work in WSL without opening a terminal
-> to run nvim.
+> **Gate WB:** a week of daily work in the container without opening a
+> terminal to run nvim.
 
 ### Phase WC: right, fast and pretty
 
@@ -1020,15 +996,15 @@ chain. Sized L as a phase.
 **W13.** Split like M13:
 
 - **W13a. Menus and settings:** the full-page settings view in
-  Notepad's layout, with the same options as the Mac plus the WSL host;
+  Notepad's layout, with the same options as the Mac plus the container host;
   the menu bar row's full contents.
 - **W13b. Documents and shell:** file associations, "Open with Neoplex"
-  in Explorer's menu (including inside `\\wsl.localhost`), a `neoplex`
+  in Explorer's menu, a `neoplex`
   command through an app execution alias, single instance with
   redirected activation.
 - **W13c. Multiple windows and the jump list:** the taskbar jump list
-  is the Dock menu: running servers (native and per distro), recents,
-  New Window, New Window in a distro.
+  is the Dock menu: running servers (native and per container), recents,
+  New Window, New Window in a container.
 - **W13d. Distribution:** MSIX with the bundled ConPTY files, signed (Azure Trusted Signing or an OV
   certificate), a winget manifest, updates through App Installer or
   Velopack (open question WQ9). Set up signing during Phase WA, as on the
@@ -1041,15 +1017,15 @@ chain. Sized L as a phase.
 ### Phase WF: workspaces
 
 **W14.** As [workspaces.md](workspaces.md), per host: stable socket
-names inside each distro and as named pipes natively, worktrees found
+names inside each container and as named pipes natively, worktrees found
 by asking the server (the [vcs-cwd concept](design/vcs-cwd.md) already
 prefers asking nvim, which makes it host-neutral), recents in the jump
 list, the sidebar grouped by host then repo. *Exit:* the M14 exit test,
-with one worktree native and one in WSL.
+with one worktree native and one in the container.
 
 The **Ssh host** (Neoplex-run `ssh` with the shared relay, see
-[SSH](#ssh-for-wsl-and-for-remote-hosts)) lands between W5 and W14,
-once the WSL relay is solid: it is the same transport with another
+[SSH](#ssh-for-remote-hosts)) lands between W5 and W14,
+once the container relay is solid: it is the same transport with another
 launcher. *Exit:* the M4b exit test against a Linux host over SSH from a
 window whose server is `nvim.exe`.
 
@@ -1063,7 +1039,7 @@ window, the `neoplex://browser/N` buffer, focus moving between page and
 nvim, `:Browse` and friends, the `vim.ui.open` override, the pushed
 `b:neoplex_*` variables and `User NeoplexBrowse`, the pulled `get`
 requests with `:BrowseRead`, `:BrowseYank` and `:BrowseLinks`, and the
-context menu item. *Exit:* `gx` on a URL in a WSL buffer opens it in a
+context menu item. *Exit:* `gx` on a URL in a container buffer opens it in a
 split; `:BrowseRead` on that page gives Markdown in a buffer; a
 statusline showing `b:neoplex_title` updates as you click around; a
 terminal `--remote-ui` on the same server still opens the system
@@ -1083,7 +1059,8 @@ work there as in the grid.
 |------|----------------|------------|
 | IME on a custom-drawn surface in WinUI 3 | Without it, CJK users can't use the app | Spike first in W3; fall back to raw TSF over COM |
 | Input latency in WinUI 3 | Editors are judged on it | Measure from W2 (key event → `nvim_input` → flush → present); keep the swap chain off the XAML layout path |
-| Relay latency or reliability in WSL | Every keystroke crosses it | Measure in W5; TCP opt-in as an escape hatch |
+| Latency through the port forward or `wslc exec` | Every keystroke crosses it | Measure in W5 (first relay numbers in [wslc.md](wslc.md#test-results-2026-12-12): 0.7–2.3 ms round trips) |
+| WSL containers turned off by policy | No Linux host for that user | Native stays the default host; enterprises can disable containers through Intune |
 | Behavior drift between the two apps | Two codebases fix the same bug differently | Shared fixtures, key tables, Lua and specs; a fixture per bug |
 | `:restart`/`:connect` differences on `nvim.exe` | Hard requirement 1 | Verify on Windows nightly at the start of W4b; file upstream bugs early |
 | Fractional DPI rendering | Blurry or uneven cells | Snap metrics; pixel tests at four scales |
@@ -1102,18 +1079,18 @@ work there as in the grid.
 | WQ4 | Win2D or raw Direct2D for the reference renderer? | W2 | Vortice (raw D2D/DWrite), since W7 needs the same DirectWrite objects for the atlas; Win2D only if it saves real time in W2. |
 | WQ5 | App shortcut policy without a Cmd key | W3 | All Ctrl and Alt chords to nvim; a short remappable Ctrl+Shift set for the app. |
 | WQ6 | Default host on first run | W5 | Ask once; remember; per-window and per-workspace override. |
-| WQ7 | Allow TCP to WSL servers? | W5 | **Decided 2026-12-12: TCP on 127.0.0.1 is the default** for servers Neoplex starts in a distro. Between WSL and Windows there is no boundary between processes of the same user, so a loopback port only adds exposure to other Windows accounts on the same machine; in return every client, nvim.exe's `:connect` included, can reach the server with an address nvim knows. `:restart` keeps it TCP. The relay stays for servers Neoplex didn't start. If shared machines matter later, a named-pipe broker (WSL servers shown as `\\.\pipe\nvim-wsl.*`, per-user by the pipe's permissions) keeps the open-protocol property without a port. |
-| WQ8 | Bundle `nvim.exe`? | W2, W13d | No, as on the Mac (#3): find it. Offer `winget install Neovim.Neovim` when it is missing. Never install nvim into a distro. |
+| WQ7 | TCP to container servers? | W5 | **Decided 2026-12-12: TCP is the default.** Servers Neoplex starts in a container listen on `0.0.0.0:<port>`, a port the container publishes on `127.0.0.1` under the same number, so their address is a plain `127.0.0.1:<port>` that every client can reach, nvim.exe's `:connect` included, and `:restart` keeps it. The relay and `wslc://` remain only for a container without published ports and for servers started on a Unix socket. A loopback port is open to other Windows accounts on the same machine; if shared machines matter later, a named-pipe broker (`\\.\pipe\nvim-wslc.*`, per-user by the pipe's permissions) keeps the open-protocol property without a port. |
+| WQ8 | Bundle `nvim.exe`? | W2, W13d | No, as on the Mac (#3): find it. Offer `winget install Neovim.Neovim` when it is missing. Never install nvim into a container: it comes from the user's image. |
 | WQ9 | Packaging and updates | W13d | MSIX (needed for the modern Explorer menu and the execution alias) + winget; Velopack only if MSIX updates prove painful. |
-| WQ10 | WSL1 support | W5 | Works through the same relay; test it, don't optimize for it. |
+| WQ10 | WSL distros as a host? | W5 | **Decided 2026-12-12: no.** A distro stops about 15 s after its last `wsl.exe` client, taking detached servers with it, and supporting it needs a login-shell probe, path translation and keep-alive workarounds. WSL containers replace it (WQ21). |
 | WQ11 | One repo or two? | W0 | One repo (layout above). |
 | WQ12 | Does the Windows app track the Mac app's versions? | W13d | Same protocol version for `neoplex.nvim` and the chrome protocol; independent app versions. |
 | WQ13 | Show Notepad's menu bar row by default? | W8 | Yes, as Notepad does, with a View option to hide it. The server switcher and gear move into the title bar when it is hidden. |
 | WQ14 | How does native nvim get a newer ConPTY? | W2 | Bundle `Microsoft.Windows.Console.ConPTY`'s files in the MSIX and prepend their directory to nvim's `PATH`; install next to `nvim.exe` only on request. **Checked 2026-12-12:** the `PATH` route works with an unpackaged build. `conpty.dll` looks for `OpenConsole.exe` in an architecture folder beside it (`x64\`, `arm64\`), as the package lays it out. Still to check from inside an MSIX install (W13d). |
-| WQ15 | SSH: own Ssh host, and should Neoplex take over `:connect ssh://` on `nvim.exe`? | after W5 | Yes to an Ssh host run by Neoplex with the shared relay (WSL stays on the `wsl.exe` relay by default). Don't intercept `:connect ssh://` at first; the switcher and `--server ssh://…` use the Ssh host. Revisit if nvim adds Win32-OpenSSH support. |
+| WQ15 | SSH: own Ssh host, and should Neoplex take over `:connect ssh://` on `nvim.exe`? | after W5 | Yes to an Ssh host run by Neoplex with the shared relay (containers stay on the `wslc exec` relay). Don't intercept `:connect ssh://` at first; the switcher and `--server ssh://…` use the Ssh host. Revisit if nvim adds Win32-OpenSSH support. |
 | WQ16 | Markdown view: keys to nvim, or Notepad-style editing? | W16 | Keys to nvim by default (vim works on formatted text); Notepad-style editing as a per-view option for people who don't want modal editing there. |
 | WQ17 | Browser as an nvim window, or a pane outside nvim's layout? | W15 | An nvim window with a `neoplex://browser/N` buffer: tabs stay tabpages, and layout, `:q` and sessions come for free. A docked pane outside the layout only if splits prove awkward. |
 | WQ18 | What does `gx` open by default? | W15 | The browser view for http(s) and local `.html`; `gX` (if free) for the system browser; `g:neoplex_gx = 'system'` swaps them. |
 | WQ19 | WebView2 profile and privacy | W15 | One persistent profile per Windows user; an InPrivate window option; no sync with Edge's profile. |
 | WQ20 | `localhost` URLs from an SSH server | W15, after the Ssh host | Offer to forward the port through Neoplex's Ssh host and rewrite the URL; never forward without asking. |
-| WQ21 | A WSL container (`wslc`) as a dev host? | after W5 | Explore in [wslc.md](wslc.md): one user-owned container reached through `wslc exec -i`, like the `wsl.exe` host. **Tested 2026-12-12 (C1–C7):** a running container keeps the session up, `wslc exec -i` is binary-safe, and the relay works. Run `wslc.exe`, not the API: the API can't join the CLI's session, and an API session dies with the app. Projects go in a volume, since Windows bind mounts are as slow as `/mnt/c`. A stopped session or container comes back on the next `wslc` call or `wslc container start`. Left: whether anything starts the session after a real reboot. |
+| WQ21 | A WSL container (`wslc`) as the Linux host? | W5 | **Decided 2026-12-12: yes, and the only Linux host** (it replaces the WSL distro host, WQ10). Design in [wslc.md](wslc.md): one user-owned container reached through `wslc exec -i`. **Tested 2026-12-12 (C1–C7):** a running container keeps the session up, `wslc exec -i` is binary-safe, and the relay works. Run `wslc.exe`, not the API: the API can't join the CLI's session, and an API session dies with the app. Projects go in a volume, since Windows bind mounts are as slow as `/mnt/c`. A stopped session or container comes back on the next `wslc` call or `wslc container start`. Left: whether anything starts the session after a real reboot. |

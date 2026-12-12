@@ -1,10 +1,10 @@
 -- Relay: pipes this process's stdin and stdout to a running nvim server's
--- socket, so a client that can't reach the socket (Windows, into WSL) can
+-- socket, so a client that can't reach the socket (Windows, into a WSL container) can
 -- start the relay where the socket is and talk RPC over its stdio.
 --
 -- Run by stock nvim, nothing to install:
 --   nvim --clean --headless -l relay.lua <address> [retry_ms]
--- or with the code passed in, as Neoplex does over wsl.exe:
+-- or with the code passed in, as Neoplex does over wslc exec:
 --   nvim --clean --headless --cmd "lua loadstring(<code>)(<address>, <retry_ms>)"
 --
 -- <address> is a Unix socket path or host:port. A server :restart just

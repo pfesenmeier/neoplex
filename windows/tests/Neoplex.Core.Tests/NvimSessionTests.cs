@@ -22,13 +22,14 @@ public class NvimSessionTests
         public readonly BlockingCollection<NvimSession.Event> Events = new();
         public int Fresh;
 
-        public Harness(string? server = null, int columns = 60, int rows = 15, IReadOnlyList<string>? extra = null, string? distro = null, IReadOnlyList<string>? files = null)
+        public Harness(string? server = null, int columns = 60, int rows = 15, IReadOnlyList<string>? extra = null, string? container = null, IReadOnlyList<string>? files = null, bool containerTcp = true)
         {
             var nvim = NvimLocator.Find();
             Session = new NvimSession(new NvimClient.Options
             {
-                Executable = server is null && distro is null ? nvim : null,
-                Distro = distro,
+                Executable = server is null && container is null ? nvim : null,
+                Container = container,
+                ContainerTcp = containerTcp,
                 Files = files ?? [],
                 Server = server,
                 Columns = columns,
@@ -248,7 +249,7 @@ public class ServerDiscoveryTests
     [InlineData("[::1]:6666", typeof(NvimAddress.Tcp), "[::1]:6666")]
     [InlineData("/run/user/1000/nvim.1.0", typeof(NvimAddress.UnixSocket), "nvim.1.0")]
     [InlineData(@"C:\tmp\nvim.sock", typeof(NvimAddress.UnixSocket), "nvim.sock")]
-    [InlineData("wsl://Ubuntu/run/user/1000/nvim.1.0", typeof(NvimAddress.Wsl), "Ubuntu: nvim.1.0")]
+    [InlineData("wslc://neoplex-dev/tmp/run-dev/nvim.1.0", typeof(NvimAddress.Wslc), "neoplex-dev: nvim.1.0")]
     [InlineData("ssh://box", typeof(NvimAddress.Ssh), "ssh://box")]
     public void ParsesAddresses(string text, Type kind, string name)
     {

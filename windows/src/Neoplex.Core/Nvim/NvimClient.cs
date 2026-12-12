@@ -80,18 +80,22 @@ public sealed class NvimClient : IDisposable
         /// <summary>Attach to the server at this address instead of spawning nvim.</summary>
         public string? Server { get; init; }
         /// <summary>
-        /// Spawn nvim in this WSL distro instead of on Windows: the login
-        /// shell's nvim and environment, over wsl.exe's stdio. Files and the
-        /// working directory are Windows paths, translated for the distro.
+        /// Spawn nvim in this WSL container instead of on Windows, over
+        /// <c>wslc exec -i</c>'s stdio, with the image's environment. Files
+        /// and the working directory must be container paths; Windows paths
+        /// are dropped with a message. With <see cref="Server"/> set, nothing
+        /// is spawned: it only says the server runs in this container.
         /// </summary>
-        public string? Distro { get; init; }
+        public string? Container { get; init; }
         /// <summary>
-        /// The <c>--listen</c> address of a server started in <see cref="Distro"/>.
-        /// The default, a free loopback port, is reachable from Windows through
-        /// WSL's localhost forwarding, so <c>:connect</c> and <c>:restart</c> work
-        /// from any client, nvim.exe included. Null keeps nvim's default Unix socket only.
+        /// Give a server started in <see cref="Container"/> a free port the
+        /// container publishes (<c>--listen 0.0.0.0:port</c>), so its address
+        /// is <c>127.0.0.1:port</c> on Windows and any client, nvim.exe's
+        /// <c>:connect</c> included, can reach it. It keeps its default Unix
+        /// socket too. With no free published port, or when false, the Unix
+        /// socket is its address, reached as <c>wslc://container/path</c>.
         /// </summary>
-        public string? DistroListen { get; init; } = "127.0.0.1:0";
+        public bool ContainerTcp { get; init; } = true;
         public IReadOnlyList<string> Files { get; init; } = [];
         public string? WorkingDirectory { get; init; }
         public int Columns { get; init; } = 80;
@@ -127,12 +131,11 @@ public sealed class NvimClient : IDisposable
 
     /// <summary>What the server said about itself while attaching.</summary>
     /// <param name="Servername"><c>v:servername</c>: the address other clients reach it at.</param>
-    /// <param name="InWsl">Reached through WSL: the distro shares Windows' hostname by default, but its pids are Linux pids.</param>
-    /// <param name="Distro">The WSL distro the server runs in, as it reports it.</param>
-    public sealed record ServerInfo(int Pid, string Hostname, string Servername, bool InWsl = false, string? Distro = null)
+    /// <param name="InContainer">Reached through a WSL container: its pids are Linux pids, not ones to look up on Windows.</param>
+    public sealed record ServerInfo(int Pid, string Hostname, string Servername, bool InContainer = false)
     {
         /// <summary>True when the server runs on this machine, so its pid can be checked.</summary>
-        public bool IsLocal => !InWsl && Hostname.Equals(LocalHostname, StringComparison.OrdinalIgnoreCase);
+        public bool IsLocal => !InContainer && Hostname.Equals(LocalHostname, StringComparison.OrdinalIgnoreCase);
     }
 
     public Options Settings { get; }
@@ -149,7 +152,7 @@ public sealed class NvimClient : IDisposable
 
     /// <summary>An address this server reported, made reachable from Windows (see <see cref="NvimAddress.Qualify"/>).</summary>
     public string Qualify(string reported) =>
-        Distro is { } d ? NvimAddress.Qualify(reported, $"wsl://{d}/") : reported;
+        NvimAddress.Qualify(reported, Container is { } c ? $"wslc://{c}/" : null);
 
     /// <summary>One complete redraw batch, ending with flush. Raised on the reader thread.</summary>
     public event Action<List<RedrawEvent>>? Redraw;
@@ -169,11 +172,11 @@ public sealed class NvimClient : IDisposable
     /// <summary>Sent from the server's UILeave for this UI (:detach, :connect).</summary>
     public const string DetachedMethod = "neoplex.detached";
 
-    /// <summary>How long a distro child gets to close the channel itself after letting this UI go.</summary>
+    /// <summary>How long a container child gets to close the channel itself after letting this UI go.</summary>
     private static readonly TimeSpan DetachGrace = TimeSpan.FromMilliseconds(300);
 
     private Process? _process;
-    /// <summary>Set when this client ended a distro child's connection itself after its detach notice.</summary>
+    /// <summary>Set when this client ended a container child's connection itself after its detach notice.</summary>
     private volatile bool _detachedHere;
     private readonly RecordingWriter? _recorder;
     private readonly bool _ownsRecorder;
@@ -193,9 +196,9 @@ public sealed class NvimClient : IDisposable
             _recorder = new RecordingWriter(path);
             _ownsRecorder = true;
         }
-        if (options.Server is not null || options.Distro is not null) return;
+        if (options.Server is not null || options.Container is not null) return;
 
-        var executable = options.Executable ?? throw new ArgumentException("NvimClient.Options needs an Executable, a Distro or a Server");
+        var executable = options.Executable ?? throw new ArgumentException("NvimClient.Options needs an Executable, a Container or a Server");
         var psi = new ProcessStartInfo(executable)
         {
             WorkingDirectory = options.WorkingDirectory ?? Environment.CurrentDirectory,
@@ -225,30 +228,38 @@ public sealed class NvimClient : IDisposable
     }
 
     /// <summary>
-    /// The wsl.exe process that runs nvim in <see cref="Options.Distro"/>.
-    /// Files the distro can't reach (another distro's share) are dropped with a message on Stderr.
+    /// The wslc.exe process that runs nvim in <see cref="Options.Container"/>,
+    /// starting the container first if it is stopped. Windows paths, which
+    /// the container can't see, are dropped with a message on Stderr.
     /// </summary>
-    private async Task<Process> MakeDistroProcessAsync(string distro)
+    private async Task<Process> MakeContainerProcessAsync(string container)
     {
-        Wsl.Login login;
         try
         {
-            login = await Wsl.LoginAsync(distro);
+            await Wslc.EnsureRunningAsync(container);
         }
-        catch (Wsl.WslException e)
+        catch (Wslc.WslcException e)
         {
             throw new StartException(e.Message, e);
         }
         var files = new List<string>();
         foreach (var f in Settings.Files)
         {
-            if (Wsl.ToLinuxPath(f, distro) is { } p) files.Add(p);
-            else Stderr?.Invoke($"{f} is not reachable from {distro}");
+            if (Wslc.ToContainerPath(f) is { } p) files.Add(p);
+            else Stderr?.Invoke($"{f} is a Windows path, which container {container} can't see");
         }
-        var directory = Settings.WorkingDirectory is { } wd ? Wsl.ToLinuxPath(wd, distro) : null;
-        // Also nvim's default Unix socket, so clients and discovery inside the distro still find it.
-        List<string> listen = Settings.DistroListen is { } address ? ["--listen", address, "--cmd", "call serverstart()"] : [];
-        return MakeProcess(Wsl.NvimStartInfo(distro, login, EmbedArguments(files, listen), directory));
+        var directory = Settings.WorkingDirectory is { } wd ? Wslc.ToContainerPath(wd) : null;
+        List<string> listen = [];
+        if (Settings.ContainerTcp)
+        {
+            if (await Wslc.FreePortAsync(container) is int port)
+                // 0.0.0.0: the port forward arrives on the container's own interface, not its
+                // loopback. serverstart() keeps the default Unix socket for clients in the container.
+                listen = ["--listen", $"0.0.0.0:{port}", "--cmd", "call serverstart()"];
+            else
+                Stderr?.Invoke($"container {container} publishes no free port (wslc run -p 127.0.0.1:7700-7709:7700-7709), so only Neoplex can reach this server");
+        }
+        return MakeProcess(Wslc.NvimStartInfo(container, EmbedArguments(files, listen), directory));
     }
 
     /// <summary>
@@ -262,7 +273,7 @@ public sealed class NvimClient : IDisposable
     {
         if (Settings.Server is null)
         {
-            if (Settings.Distro is { } distro) _process = await MakeDistroProcessAsync(distro);
+            if (Settings.Container is { } container) _process = await MakeContainerProcessAsync(container);
             try
             {
                 _process!.Start();
@@ -272,7 +283,7 @@ public sealed class NvimClient : IDisposable
                 throw new StartException($"could not start {_process!.StartInfo.FileName}: {e.Message}", e);
             }
             _process.BeginErrorReadLine();
-            _recorder?.MarkConnection(Settings.Distro is { } d ? $"embed wsl://{d}" : "embed");
+            _recorder?.MarkConnection(Settings.Container is { } c ? $"embed wslc://{c}" : "embed");
             _rpc = new RpcConnection(_process.StandardOutput.BaseStream, _process.StandardInput.BaseStream, _recorder);
         }
         else
@@ -321,10 +332,7 @@ public sealed class NvimClient : IDisposable
                 MsgPackValue.Map(("platform", "windows")));
             var info = await _rpc.RequestAsync("nvim_exec_lua", LuaScripts.Attach, MsgPackValue.Array(ChannelId ?? 0));
             if (info[0]?.IntValue is int pid && info[1]?.StringValue is string host && info[2]?.StringValue is string name)
-            {
-                var distro = info[3]?.StringValue;
-                Info = new ServerInfo(pid, host, name, InWsl: _stream is ProcessStream || Settings.Distro is not null || distro is not null, distro);
-            }
+                Info = new ServerInfo(pid, host, name, InContainer: _stream is ProcessStream || Settings.Container is not null);
             // Before nvim_ui_attach, which is before an embedded nvim reads the
             // user's config, so a config that sets g:clipboard wins.
             if (Settings.InstallClipboard)
@@ -366,10 +374,11 @@ public sealed class NvimClient : IDisposable
         }
         if (method == DetachedMethod)
         {
-            // wsl.exe keeps the Windows end of stdout open while nvim runs, so a
-            // distro child's channel never closes on :detach. End it here unless
-            // nvim is exiting anyway. A native child's channel closes by itself.
-            if (Settings.Distro is not null && _process is not null)
+            // wslc.exe, like any exec client, may keep the Windows end of stdout
+            // open while nvim runs, so a container child's channel may never close
+            // on :detach. End it here unless nvim is exiting anyway. A native
+            // child's channel closes by itself.
+            if (Settings.Container is not null && _process is not null)
                 _ = Task.Run(async () =>
                 {
                     await Task.Delay(DetachGrace);
@@ -430,14 +439,14 @@ public sealed class NvimClient : IDisposable
         if (leaving is int left) return new Disconnect.Exited(left);
         if (_stream is ProcessStream relay)
         {
-            // The relay checks inside the distro whether the server still listens.
-            return await relay.WaitForExitAsync(TimeSpan.FromSeconds(2)) == WslRelay.ExitStillListening
+            // The relay checks inside the container whether the server still listens.
+            return await relay.WaitForExitAsync(TimeSpan.FromSeconds(2)) == WslcRelay.ExitStillListening
                 ? new Disconnect.Detached()
                 : new Disconnect.Lost();
         }
         if (Info is not { IsLocal: true } info)
         {
-            // In WSL or on another machine: still taking connections means it was let go.
+            // On another machine: still taking connections means it was let go.
             if (Settings.Server is { } server && NvimAddress.Parse(server) is NvimAddress.Tcp tcp)
                 return await StillListensAsync(tcp) ? new Disconnect.Detached() : new Disconnect.Lost();
             return new Disconnect.Lost();
@@ -452,9 +461,9 @@ public sealed class NvimClient : IDisposable
     }
 
     /// <summary>
-    /// Waits until <see cref="Address"/> answers from Windows. A distro
-    /// server's port shows up on Windows a moment after nvim opens it (WSL's
-    /// localhost forwarding), and nvim's <c>:connect</c> tries only once.
+    /// Waits until <see cref="Address"/> answers from Windows. A forwarded
+    /// port can show up on Windows a moment after nvim opens it, and nvim's
+    /// <c>:connect</c> tries only once.
     /// True once it answers, false if not within <paramref name="limit"/>.
     /// </summary>
     public async Task<bool> WaitUntilReachableAsync(TimeSpan limit)
@@ -483,10 +492,10 @@ public sealed class NvimClient : IDisposable
 
     /// <summary>
     /// True if nvim answers a request at the address. A connection alone
-    /// proves nothing: WSL's forwarder accepts on Windows even after the
-    /// server in the distro has gone, then closes the connection.
+    /// proves nothing: a port forwarder can accept on Windows even after the
+    /// server behind it has gone, then close the connection.
     /// </summary>
-    private static async Task<bool> AnswersAsync(NvimAddress.Tcp address)
+    internal static async Task<bool> AnswersAsync(NvimAddress.Tcp address)
     {
         try
         {
@@ -563,20 +572,20 @@ public sealed class NvimClient : IDisposable
     /// </summary>
     public void Open(IReadOnlyList<string> paths)
     {
-        if (Distro is { } distro)
+        if (Container is { } container)
         {
-            // Windows paths (Explorer, drag and drop) as the distro sees them.
-            var unreachable = paths.Where(p => Wsl.ToLinuxPath(p, distro) is null).ToList();
-            if (unreachable.Count > 0) Echo($"Not reachable from {distro}: {string.Join(", ", unreachable)}");
-            paths = paths.Select(p => Wsl.ToLinuxPath(p, distro)).OfType<string>().ToList();
+            // Windows paths (Explorer, drag and drop) aren't visible in the container.
+            var unreachable = paths.Where(p => Wslc.ToContainerPath(p) is null).ToList();
+            if (unreachable.Count > 0) Echo($"Not visible in container {container}: {string.Join(", ", unreachable)}");
+            paths = paths.Select(Wslc.ToContainerPath).OfType<string>().ToList();
         }
         if (paths.Count == 0) return;
         Fire("nvim_exec_lua", LuaScripts.Open, MsgPackValue.Array(paths.Select(p => (MsgPackValue)p)));
     }
 
-    /// <summary>The WSL distro this server runs in, or null for one on Windows.</summary>
-    public string? Distro =>
-        Settings.Distro ?? (Settings.Server is { } s && NvimAddress.Parse(s) is NvimAddress.Wsl w ? w.Distro : Info?.Distro);
+    /// <summary>The WSL container this server runs in, or null for one on Windows.</summary>
+    public string? Container =>
+        Settings.Container ?? (Settings.Server is { } s && NvimAddress.Parse(s) is NvimAddress.Wslc w ? w.Container : null);
 
     /// <summary>Shows a message in nvim and adds it to :messages.</summary>
     public void Echo(string message, string highlight = "WarningMsg") =>

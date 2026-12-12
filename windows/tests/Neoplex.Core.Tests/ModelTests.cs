@@ -75,6 +75,67 @@ public class ModelTests
     }
 
     [Fact]
+    public void SnapshotDoesNotSeeLaterHighlights()
+    {
+        var m = new UiModel();
+        m.Apply(new RedrawEvent.HlAttrDefine(1, HighlightAttributes.Empty with { Bold = true }));
+        var before = m.Snapshot();
+
+        m.Apply(new RedrawEvent.HlAttrDefine(2, HighlightAttributes.Empty with { Italic = true }));
+        m.Apply(new RedrawEvent.HlAttrDefine(1, HighlightAttributes.Empty with { Reverse = true }));
+        m.Apply(new RedrawEvent.HlGroupSet("Normal", 2));
+        m.Apply(new RedrawEvent.OptionSet("linespace", V.Int(3)));
+
+        Assert.Equal([1], before.Highlights.Keys);
+        Assert.True(before.Attributes(1).Bold);
+        Assert.Empty(before.HighlightGroups);
+        Assert.Equal(0, before.Linespace);
+
+        var after = m.Snapshot();
+        Assert.Equal([1, 2], after.Highlights.Keys.Order());
+        Assert.True(after.Attributes(1).Reverse);
+        Assert.Equal(2, after.HighlightGroups["Normal"]);
+        Assert.Equal(3, after.Linespace);
+    }
+
+    [Fact]
+    public void WritingToASnapshotDoesNotReachTheModel()
+    {
+        var m = new UiModel();
+        var snap = m.Snapshot();
+        snap.Apply(new RedrawEvent.HlAttrDefine(1, HighlightAttributes.Empty with { Bold = true }));
+        Assert.Empty(m.Highlights);
+    }
+
+    [Fact]
+    public void SnapshotsShareTheHighlightTableUntilItChanges()
+    {
+        var m = new UiModel();
+        m.Apply(new RedrawEvent.HlAttrDefine(1, HighlightAttributes.Empty with { Bold = true }));
+        var a = m.Snapshot();
+        var b = m.Snapshot();
+        Assert.True(a.SharesHighlightsWith(b));
+
+        m.Apply(new RedrawEvent.HlAttrDefine(2, HighlightAttributes.Empty));
+        Assert.False(m.SharesHighlightsWith(a));
+        Assert.True(a.SharesHighlightsWith(b));
+    }
+
+    [Fact]
+    public void GuiFontFollowsOptionSet()
+    {
+        var m = new UiModel();
+        m.Apply(new RedrawEvent.OptionSet("guifont", V.String("Consolas:h12")));
+        var first = m.Snapshot();
+        Assert.Equal(12, first.GuiFont.Size);
+
+        m.Apply(new RedrawEvent.OptionSet("guifont", V.String("Consolas:h16")));
+        Assert.Equal(16, m.GuiFont.Size);
+        Assert.Equal(16, m.Snapshot().GuiFont.Size);
+        Assert.Equal(12, first.GuiFont.Size);
+    }
+
+    [Fact]
     public void ResizeKeepsWhatFits()
     {
         var m = new UiModel();

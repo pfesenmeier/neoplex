@@ -25,9 +25,15 @@ public readonly record struct CursorPosition(int Grid, int Row, int Col);
 public sealed class UiModel
 {
     private readonly Dictionary<int, Grid> _grids = [];
-    private readonly Dictionary<int, HighlightAttributes> _highlights = [];
-    private readonly Dictionary<string, int> _highlightGroups = [];
-    private readonly Dictionary<string, MsgPackValue> _options = [];
+    // These three rarely change after startup, so a snapshot shares them with
+    // the model. The first write after a snapshot copies the dictionary first.
+    private Dictionary<int, HighlightAttributes> _highlights = [];
+    private Dictionary<string, int> _highlightGroups = [];
+    private Dictionary<string, MsgPackValue> _options = [];
+    private bool _highlightsShared, _highlightGroupsShared, _optionsShared;
+
+    // Parsed guifont, cleared when nvim sets guifont again.
+    private GuiFont? _guiFont;
 
     /// <summary>Grids by id. Only grid 1 exists until multigrid (W9).</summary>
     public IReadOnlyDictionary<int, Grid> Grids => _grids;
@@ -38,7 +44,7 @@ public sealed class UiModel
     public IReadOnlyDictionary<string, MsgPackValue> Options => _options;
 
     /// <summary><c>guifont</c> as nvim last set it. Empty until nvim sends it.</summary>
-    public GuiFont GuiFont => GuiFont.Parse(_options.GetValueOrDefault("guifont")?.StringValue ?? "");
+    public GuiFont GuiFont => _guiFont ??= GuiFont.Parse(_options.GetValueOrDefault("guifont")?.StringValue ?? "");
 
     /// <summary><c>linespace</c>: extra points between rows. 0 until nvim sends it.</summary>
     public int Linespace => _options.GetValueOrDefault("linespace")?.IntValue ?? 0;
@@ -58,7 +64,10 @@ public sealed class UiModel
     public HighlightAttributes Attributes(int hlId) =>
         _highlights.TryGetValue(hlId, out var a) ? a : HighlightAttributes.Empty;
 
-    /// <summary>A frozen copy. Grid rows are shared copy-on-write, so this is cheap.</summary>
+    /// <summary>
+    /// A frozen copy. Grid rows and the highlight and option tables are shared
+    /// copy-on-write, so this is cheap.
+    /// </summary>
     public UiModel Snapshot()
     {
         var copy = new UiModel
@@ -73,12 +82,33 @@ public sealed class UiModel
             Busy = Busy,
             MouseEnabled = MouseEnabled,
             FlushCount = FlushCount,
+            _highlights = _highlights,
+            _highlightGroups = _highlightGroups,
+            _options = _options,
+            // Both sides are marked, so a write to either one copies first.
+            _highlightsShared = true,
+            _highlightGroupsShared = true,
+            _optionsShared = true,
+            _guiFont = GuiFont,
         };
+        _highlightsShared = _highlightGroupsShared = _optionsShared = true;
         foreach (var (id, grid) in _grids) copy._grids[id] = grid.Clone();
-        foreach (var (id, a) in _highlights) copy._highlights[id] = a;
-        foreach (var (k, v) in _highlightGroups) copy._highlightGroups[k] = v;
-        foreach (var (k, v) in _options) copy._options[k] = v;
         return copy;
+    }
+
+    /// <summary>True when the two models hold the same highlight table instance. For tests.</summary>
+    internal bool SharesHighlightsWith(UiModel other) => ReferenceEquals(_highlights, other._highlights);
+
+    // Copies the dictionary if a snapshot shares it, so the write doesn't reach the snapshot.
+    private static Dictionary<TKey, TValue> Owned<TKey, TValue>(ref Dictionary<TKey, TValue> dictionary, ref bool shared)
+        where TKey : notnull
+    {
+        if (shared)
+        {
+            dictionary = new Dictionary<TKey, TValue>(dictionary);
+            shared = false;
+        }
+        return dictionary;
     }
 
     public void Apply(IEnumerable<RedrawEvent> events)
@@ -118,10 +148,10 @@ public sealed class UiModel
                     d.Special ?? initial.Special);
                 break;
             case RedrawEvent.HlAttrDefine h:
-                _highlights[h.Id] = h.Attributes;
+                Owned(ref _highlights, ref _highlightsShared)[h.Id] = h.Attributes;
                 break;
             case RedrawEvent.HlGroupSet hg:
-                _highlightGroups[hg.Name] = hg.Id;
+                Owned(ref _highlightGroups, ref _highlightGroupsShared)[hg.Name] = hg.Id;
                 break;
 
             case RedrawEvent.ModeInfoSet m:
@@ -133,7 +163,8 @@ public sealed class UiModel
                 ModeIndex = mc.Index;
                 break;
             case RedrawEvent.OptionSet o:
-                _options[o.Name] = o.Value;
+                Owned(ref _options, ref _optionsShared)[o.Name] = o.Value;
+                if (o.Name == "guifont") _guiFont = null;
                 break;
             case RedrawEvent.SetTitle t:
                 Title = t.Title;

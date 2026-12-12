@@ -669,7 +669,7 @@ one commit across both apps.
 
 ```
 Package.swift, Sources/, Tests/   Mac app, unchanged
-windows/Neoplex.sln               Windows app
+windows/Neoplex.slnx              Windows app
 windows/src/Neoplex.Core/
 windows/src/Neoplex.Render/
 windows/src/Neoplex.App/

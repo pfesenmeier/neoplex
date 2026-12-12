@@ -10,3 +10,6 @@ bin/
 obj/
 *.user
 .vs/
+
+# Benchmark output
+BenchmarkDotNet.Artifacts/

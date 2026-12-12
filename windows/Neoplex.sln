@@ -15,6 +15,8 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tools", "tools", "{07C2787E
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "neoplex-replay", "tools\neoplex-replay\neoplex-replay.csproj", "{F91AB8D6-27EA-4B7A-964C-97AA0DF82EDD}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Neoplex.Benchmarks", "tools\Neoplex.Benchmarks\Neoplex.Benchmarks.csproj", "{EC736473-6E36-476B-8F9E-4A1B92DF1B0E}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -73,6 +75,18 @@ Global
 		{F91AB8D6-27EA-4B7A-964C-97AA0DF82EDD}.Release|x64.Build.0 = Release|Any CPU
 		{F91AB8D6-27EA-4B7A-964C-97AA0DF82EDD}.Release|x86.ActiveCfg = Release|Any CPU
 		{F91AB8D6-27EA-4B7A-964C-97AA0DF82EDD}.Release|x86.Build.0 = Release|Any CPU
+		{EC736473-6E36-476B-8F9E-4A1B92DF1B0E}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{EC736473-6E36-476B-8F9E-4A1B92DF1B0E}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{EC736473-6E36-476B-8F9E-4A1B92DF1B0E}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{EC736473-6E36-476B-8F9E-4A1B92DF1B0E}.Debug|x64.Build.0 = Debug|Any CPU
+		{EC736473-6E36-476B-8F9E-4A1B92DF1B0E}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{EC736473-6E36-476B-8F9E-4A1B92DF1B0E}.Debug|x86.Build.0 = Debug|Any CPU
+		{EC736473-6E36-476B-8F9E-4A1B92DF1B0E}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{EC736473-6E36-476B-8F9E-4A1B92DF1B0E}.Release|Any CPU.Build.0 = Release|Any CPU
+		{EC736473-6E36-476B-8F9E-4A1B92DF1B0E}.Release|x64.ActiveCfg = Release|Any CPU
+		{EC736473-6E36-476B-8F9E-4A1B92DF1B0E}.Release|x64.Build.0 = Release|Any CPU
+		{EC736473-6E36-476B-8F9E-4A1B92DF1B0E}.Release|x86.ActiveCfg = Release|Any CPU
+		{EC736473-6E36-476B-8F9E-4A1B92DF1B0E}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -82,5 +96,6 @@ Global
 		{7E187BA5-5C8A-4A6D-AAB4-58017F7A8ABC} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 		{019594CA-1524-459B-992D-3A20B2756D7C} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 		{F91AB8D6-27EA-4B7A-964C-97AA0DF82EDD} = {07C2787E-EAC7-C090-1BA3-A61EC2A24D84}
+		{EC736473-6E36-476B-8F9E-4A1B92DF1B0E} = {07C2787E-EAC7-C090-1BA3-A61EC2A24D84}
 	EndGlobalSection
 EndGlobal

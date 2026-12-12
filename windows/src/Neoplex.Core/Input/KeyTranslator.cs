@@ -36,10 +36,10 @@ public abstract record KeyAction
 {
     /// <summary>Send these keys to nvim with nvim_input.</summary>
     public sealed record Input(string Keys) : KeyAction;
-    /// <summary>Leave it to the text input path (CharacterReceived): plain typing, dead keys, IME.</summary>
+    /// <summary>Leave it to the text input path (the app's input box): plain typing, dead keys, IME.</summary>
     public sealed record Text : KeyAction { public static readonly Text Instance = new(); }
-    /// <summary>A chord the app keeps (Alt+F4 for now; docs/windows.md WQ5). nvim never sees it.</summary>
-    public sealed record AppShortcut : KeyAction { public static readonly AppShortcut Instance = new(); }
+    /// <summary>A chord the app keeps (docs/windows.md WQ5). nvim never sees it.</summary>
+    public sealed record AppShortcut(AppCommand Command) : KeyAction;
 }
 
 /// <summary>
@@ -49,12 +49,11 @@ public abstract record KeyAction
 /// </summary>
 public static class KeyTranslator
 {
-    public static KeyAction Translate(KeyPress press)
+    public static KeyAction Translate(KeyPress press, AppShortcuts? shortcuts = null)
     {
         var mods = press.Modifiers;
         if (press.IsAltGr) return KeyAction.Text.Instance;
-        if (mods.HasFlag(KeyModifiers.Alt) && press.VirtualKey == 0x73) return KeyAction.AppShortcut.Instance; // Alt+F4
-        if (mods.HasFlag(KeyModifiers.Windows)) return KeyAction.AppShortcut.Instance;
+        if ((shortcuts ?? AppShortcuts.Default).Find(press) is AppCommand command) return new KeyAction.AppShortcut(command);
 
         if (SpecialKeys.TryGetValue(press.VirtualKey, out var name))
             return new KeyAction.Input($"<{Prefix(mods, includeShift: true)}{name}>");

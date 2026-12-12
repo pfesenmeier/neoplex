@@ -745,6 +745,28 @@ AltGr; dead keys; the app-shortcut policy (W5); clipboard provider.
 *Exit:* a day of real editing; Japanese and Chinese IME composition
 inline at the cursor; `"+y` and `"+p` with CRLF content.
 
+Status (2026-12-12): first pass in, not yet tried by hand.
+- IME spike: the Windows App SDK has no `CoreTextEditContext` for
+  desktop windows (`CoreTextServicesManager` needs a `CoreWindow`), so
+  text input goes through an invisible WinUI `TextBox` kept at nvim's
+  cursor. It gets TSF, dead keys, AltGr and Win+. for free; while an IME
+  composes it becomes visible in the grid's font and colors, so the
+  composition is inline and the candidate window opens at the cursor.
+  Chords and named keys are still taken in `PreviewKeyDown`; keys go to
+  the IME while it composes. Raw TSF over COM stays the fallback if this
+  falls short with real IMEs.
+- App shortcuts (WQ5): `AppShortcuts` in Neoplex.Core. Ctrl+Shift+N new
+  window, Ctrl+Shift+W and Alt+F4 close (through `:confirm qa`, as does
+  the close button), Ctrl+Shift+O switcher, Ctrl+Shift+= / - / 0 text
+  size, Ctrl+Shift+, settings. The last four are reserved but do nothing
+  until W4b, W6 and W8. Not yet remappable from settings.
+- Clipboard: `ClipboardProvider` in Neoplex.Core, Win32 clipboard in the
+  app, CRLF on copy, either ending on paste, register type kept in a
+  private format. With no Neoplex attached, `clipboard.lua` falls back
+  to PowerShell's `Set-Clipboard` / `Get-Clipboard` on Windows.
+- Still to do: the exit test by hand, including Japanese and Chinese IMEs
+  (neither is installed on the dev machine yet).
+
 **W4. Cursor, resize, DPI (S).** Cursor shapes, live resize without
 stale pixels, monitor moves between scales, open files from the command
 line and drag and drop. *Exit:* the M4 exit test, plus dragging a window

@@ -57,6 +57,11 @@ public sealed class NvimClient : IDisposable
         /// so :terminal uses it without touching the nvim install (docs/windows.md, ConPTY).
         /// </summary>
         public IReadOnlyList<string> PathPrefix { get; init; } = [];
+        /// <summary>
+        /// Install <see cref="ClipboardProvider"/> before attaching. Set
+        /// <see cref="RequestHandler"/> to answer its requests.
+        /// </summary>
+        public bool InstallClipboard { get; init; }
     }
 
     public sealed class StartException(string message, Exception? inner = null) : Exception(message, inner);
@@ -109,6 +114,12 @@ public sealed class NvimClient : IDisposable
 
     private RpcConnection? _rpc;
 
+    /// <summary>
+    /// Answers requests from nvim (the clipboard provider's) on the reader
+    /// thread. Set it before <see cref="StartAsync"/>.
+    /// </summary>
+    public Func<string, IReadOnlyList<MsgPackValue>, MsgPackValue>? RequestHandler { get; set; }
+
     /// <summary>Spawns nvim, checks its version and attaches as a UI.</summary>
     public async Task<NvimVersion> StartAsync()
     {
@@ -124,6 +135,7 @@ public sealed class NvimClient : IDisposable
 
         _rpc = new RpcConnection(_process.StandardOutput.BaseStream, _process.StandardInput.BaseStream, _recorder);
         _rpc.Notification += OnNotification;
+        _rpc.RequestHandler = RequestHandler;
         _rpc.Closed += _ => OnClosed();
         _rpc.Start();
 
@@ -143,6 +155,11 @@ public sealed class NvimClient : IDisposable
                 "ui",
                 MsgPackValue.EmptyMap,
                 MsgPackValue.Map(("platform", "windows")));
+            // Before nvim_ui_attach, which is before an embedded nvim reads the
+            // user's config, so a config that sets g:clipboard wins.
+            if (Settings.InstallClipboard)
+                await _rpc.RequestAsync("nvim_exec_lua", LuaScripts.Clipboard,
+                    MsgPackValue.Array(ClipboardProvider.SetMethod, ClipboardProvider.GetMethod));
             await _rpc.RequestAsync("nvim_ui_attach",
                 Settings.Columns, Settings.Rows,
                 MsgPackValue.Map(("ext_linegrid", true), ("rgb", true)));

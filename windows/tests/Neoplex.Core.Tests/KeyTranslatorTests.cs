@@ -35,7 +35,8 @@ public class KeyTranslatorTests
             c.GetProperty("vk").GetInt32(), mods,
             Optional(c, "chars"), Optional(c, "shifted"),
             c.TryGetProperty("altGr", out var altGr) && altGr.GetBoolean());
-        var actual = KeyTranslator.Translate(press) switch
+        var action = KeyTranslator.Translate(press);
+        var actual = action switch
         {
             KeyAction.Input i => i.Keys,
             KeyAction.Text => "text",
@@ -43,6 +44,8 @@ public class KeyTranslatorTests
             _ => null,
         };
         Assert.Equal(c.GetProperty("expect").GetString(), actual);
+        if (c.TryGetProperty("command", out var command))
+            Assert.Equal(command.GetString(), (action as KeyAction.AppShortcut)?.Command.ToString());
     }
 
     [Theory]

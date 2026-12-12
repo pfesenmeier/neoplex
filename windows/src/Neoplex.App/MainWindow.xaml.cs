@@ -27,13 +27,16 @@ public sealed partial class MainWindow : Window
     private UiModel? _snapshot;
 
     private bool _attached;
+    private bool _exited;
     private (int Cols, int Rows) _requestedSize;
     private bool _focused = true;
+    private readonly Clipboard _clipboard;
 
     public MainWindow(AppArguments args)
     {
         _args = args;
         InitializeComponent();
+        _clipboard = new Clipboard(WinRT.Interop.WindowNative.GetWindowHandle(this));
 
         var scale = Win32.GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(this)) / 96.0;
         AppWindow.Resize(new SizeInt32((int)(1000 * scale), (int)(680 * scale)));
@@ -41,13 +44,30 @@ public sealed partial class MainWindow : Window
         Canvas.Draw += OnDraw;
         Canvas.SizeChanged += (_, _) => SendSize();
         Canvas.Loaded += (_, _) => Start();
-        Canvas.PreviewKeyDown += OnKeyDown;
-        Canvas.CharacterReceived += OnCharacterReceived;
+        Input.PreviewKeyDown += OnKeyDown;
+        Input.TextChanged += (_, _) => { if (!_composing) SendTypedText(); };
+        Input.TextCompositionStarted += (_, _) => SetComposing(true);
+        Input.TextCompositionEnded += (_, _) =>
+        {
+            SetComposing(false);
+            // The committed text may land after this event, so send it once the box has it.
+            DispatcherQueue.TryEnqueue(SendTypedText);
+        };
         Canvas.PointerPressed += OnPointerPressed;
         Canvas.PointerMoved += OnPointerMoved;
         Canvas.PointerReleased += OnPointerReleased;
         Canvas.PointerWheelChanged += OnPointerWheelChanged;
         Activated += OnActivated;
+        AppWindow.Closing += (_, e) =>
+        {
+            // The close button and Alt+F4 ask nvim, which may have unsaved changes; the window
+            // closes when nvim exits.
+            if (_attached && !_exited)
+            {
+                e.Cancel = true;
+                RequestQuit();
+            }
+        };
         Closed += (_, _) =>
         {
             _client?.Terminate();
@@ -60,7 +80,8 @@ public sealed partial class MainWindow : Window
     private async void Start()
     {
         _renderer.Apply(CanvasDevice.GetSharedDevice(), GuiFont.Default, 0);
-        Canvas.Focus(FocusState.Programmatic);
+        StyleInput();
+        Input.Focus(FocusState.Programmatic);
 
         var nvim = NvimLocator.Find(_args.Nvim);
         if (nvim is null)
@@ -86,7 +107,11 @@ public sealed partial class MainWindow : Window
             Rows = rows,
             AllowOlderNvim = _args.AllowOldNvim,
             RecordPath = _args.RecordPath,
-        });
+            InstallClipboard = true,
+        })
+        {
+            RequestHandler = (method, args) => ClipboardProvider.Handle(_clipboard, method, args),
+        };
         client.Redraw += batch =>
         {
             // Model thread: apply the whole batch, then hand the UI a frozen copy.
@@ -97,6 +122,7 @@ public sealed partial class MainWindow : Window
         client.Stderr += line => Log.Write("nvim stderr: " + line);
         client.Closed += code => DispatcherQueue.TryEnqueue(() =>
         {
+            _exited = true;
             Log.Write($"nvim exited ({code?.ToString() ?? "unknown"})");
             if (code is 0 or null) Close();
             else ShowStatus($"nvim exited with code {code}.");
@@ -124,6 +150,7 @@ public sealed partial class MainWindow : Window
         Title = string.IsNullOrEmpty(snapshot.Title) ? "Neoplex" : snapshot.Title;
         Root.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(GridRenderer.ToColor(snapshot.DefaultColors.Background));
         Canvas.ClearColor = GridRenderer.ToColor(snapshot.DefaultColors.Background);
+        PlaceInput(snapshot);
         Canvas.Invalidate();
     }
 
@@ -144,6 +171,7 @@ public sealed partial class MainWindow : Window
             Log.Write(message);
             client.Rpc.Fire("nvim_echo", MsgPackValue.Array(MsgPackValue.Array(message, "WarningMsg")), true, MsgPackValue.EmptyMap);
         }
+        StyleInput();
         SendSize();
     }
 
@@ -180,24 +208,23 @@ public sealed partial class MainWindow : Window
     {
         _focused = args.WindowActivationState != WindowActivationState.Deactivated;
         if (_attached) _client?.SetFocus(_focused);
-        if (_focused) Canvas.Focus(FocusState.Programmatic);
+        if (_focused) Input.Focus(FocusState.Programmatic);
         Canvas.Invalidate();
     }
 
     // MARK: Keyboard
 
-    /// <summary>
-    /// Set when KeyDown sent the key itself, so the WM_CHAR that Windows
-    /// generates for the same key (Enter, Tab, Ctrl+A …) isn't sent again.
-    /// </summary>
-    private bool _suppressCharacters;
-    private char _highSurrogate;
+    /// <summary>True while an IME composes in the input box. Keys then belong to the IME.</summary>
+    private bool _composing;
+
+    private const int VK_PROCESSKEY = 0xE5;
 
     private void OnKeyDown(object sender, KeyRoutedEventArgs e)
     {
         int vk = (int)e.Key;
-        if (Win32.IsModifierKey(vk)) return;
-        _suppressCharacters = false;
+        // The IME is using the key (VK_PROCESSKEY), or is mid-composition: Enter, Esc,
+        // arrows and Backspace edit the composition, not nvim's buffer.
+        if (_composing || vk == VK_PROCESSKEY || Win32.IsModifierKey(vk)) return;
         if (_client is null || !_attached) return;
 
         var press = Win32.DescribeKey(vk, e.KeyStatus.ScanCode);
@@ -205,41 +232,89 @@ public sealed partial class MainWindow : Window
         {
             case KeyAction.Input input:
                 _client.Input(input.Keys);
-                _suppressCharacters = true;
                 e.Handled = true;
                 break;
             case KeyAction.Text:
-                // Typing comes through CharacterReceived, which handles dead keys and the emoji panel.
+                // The input box types it, which handles dead keys, AltGr and the emoji panel.
                 break;
-            case KeyAction.AppShortcut:
+            case KeyAction.AppShortcut shortcut:
+                if (shortcut.Command != AppCommand.System) e.Handled = true;
+                Run(shortcut.Command);
                 break;
         }
     }
 
-    private void OnCharacterReceived(UIElement sender, CharacterReceivedRoutedEventArgs e)
+    /// <summary>Sends what the input box holds to nvim and empties it.</summary>
+    private void SendTypedText()
     {
-        e.Handled = true;
-        if (_suppressCharacters || _client is null || !_attached) return;
-        char c = e.Character;
-        string text;
-        if (char.IsHighSurrogate(c))
+        var text = Input.Text;
+        if (text.Length == 0) return;
+        Input.Text = "";
+        if (_client is null || !_attached) return;
+        // Named keys and chords went through KeyDown; a control character here is a leftover.
+        text = string.Concat(text.Where(c => c >= ' ' && c != '\x7f'));
+        if (text.Length > 0) _client.Input(KeyTranslator.Escape(text));
+    }
+
+    private void SetComposing(bool composing)
+    {
+        _composing = composing;
+        // Shown only while composing, over the cursor cell, on nvim's background.
+        InputBorder.Opacity = composing ? 1 : 0;
+        Log.Write(composing ? "ime: composition started" : "ime: composition ended");
+    }
+
+    /// <summary>Gives the input box the grid's font and colors, so a composition looks like part of the grid.</summary>
+    private void StyleInput()
+    {
+        Input.FontFamily = new Microsoft.UI.Xaml.Media.FontFamily(string.Join(", ", _renderer.Families));
+        Input.FontSize = (_renderer.Source.Font.Size ?? GridRenderer.DefaultSize) * 96 / 72;
+        Input.Height = _renderer.Metrics.CellHeight;
+        Input.MinHeight = _renderer.Metrics.CellHeight;
+    }
+
+    /// <summary>
+    /// Keeps the input box on nvim's cursor, so the IME's composition and
+    /// candidate window appear there (docs/windows.md, IME).
+    /// </summary>
+    private void PlaceInput(UiModel snapshot)
+    {
+        var m = _renderer.Metrics;
+        var cursor = snapshot.Cursor;
+        InputBorder.Margin = new Thickness(GridRenderer.Padding + cursor.Col * m.CellWidth, GridRenderer.Padding + cursor.Row * m.CellHeight, 0, 0);
+        var colors = snapshot.DefaultColors;
+        InputBorder.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(GridRenderer.ToColor(colors.Background));
+        Input.Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(GridRenderer.ToColor(colors.Foreground));
+    }
+
+    private DateTime _quitRequested;
+
+    /// <summary>Asks nvim to quit, with a prompt for unsaved changes. The window closes when nvim exits.</summary>
+    private void RequestQuit()
+    {
+        // The close button and Alt+F4 can both ask for one press; one prompt is enough.
+        if (DateTime.UtcNow - _quitRequested < TimeSpan.FromMilliseconds(500)) return;
+        _quitRequested = DateTime.UtcNow;
+        _client?.Input(@"<C-\><C-N><Cmd>confirm qa<CR>");
+    }
+
+    private void Run(AppCommand command)
+    {
+        switch (command)
         {
-            _highSurrogate = c;
-            return;
+            case AppCommand.NewWindow:
+                new MainWindow(_args with { Files = [] }).Activate();
+                break;
+            case AppCommand.CloseWindow:
+                RequestQuit();
+                break;
+            case AppCommand.System:
+                break;
+            default:
+                // Text size (W6), the switcher (W4b) and settings (W8) come later.
+                Log.Write($"app shortcut {command} does nothing yet");
+                break;
         }
-        if (char.IsLowSurrogate(c) && _highSurrogate != 0)
-        {
-            text = new string([_highSurrogate, c]);
-            _highSurrogate = '\0';
-        }
-        else
-        {
-            _highSurrogate = '\0';
-            // Control characters arrive here for chords KeyDown already sent.
-            if (c < ' ' || c == '\x7f') return;
-            text = c.ToString();
-        }
-        _client.Input(KeyTranslator.Escape(text));
     }
 
     // MARK: Mouse
@@ -272,7 +347,7 @@ public sealed partial class MainWindow : Window
 
     private void OnPointerPressed(object sender, PointerRoutedEventArgs e)
     {
-        Canvas.Focus(FocusState.Pointer);
+        Input.Focus(FocusState.Pointer);
         if (!MouseActive) return;
         var props = e.GetCurrentPoint(Canvas).Properties;
         _mouseButton = props.IsLeftButtonPressed ? "left" : props.IsRightButtonPressed ? "right" : props.IsMiddleButtonPressed ? "middle" : null;

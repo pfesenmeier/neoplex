@@ -81,7 +81,21 @@
     { "name": "c", "vk": 67, "mods": ["control"], "chars": "с", "shifted": "С", "expect": "<C-c>", "note": "Russian: Ctrl+С is the C key" },
     { "name": "q", "vk": 81, "mods": ["control", "alt"], "chars": "q", "shifted": "Q", "altGr": true, "expect": "text", "note": "AltGr types a character" },
 
-    { "name": "f4", "vk": 115, "mods": ["alt"], "expect": "app" },
-    { "name": "e", "vk": 69, "mods": ["windows"], "chars": "e", "shifted": "E", "expect": "app" }
+    { "name": "q", "vk": 81, "mods": ["control", "alt"], "chars": "q", "shifted": "Q", "expect": "<C-M-q>", "note": "left Ctrl + left Alt is a chord, even where AltGr+Q types @" },
+    { "name": "2", "vk": 50, "mods": ["shift"], "chars": "2", "shifted": "@", "expect": "text" },
+    { "name": "quote", "vk": 222, "chars": "'", "shifted": "\"", "expect": "text", "note": "a dead key on US-International; the input box composes it" },
+
+    { "name": "f4", "vk": 115, "mods": ["alt"], "expect": "app", "command": "CloseWindow" },
+    { "name": "e", "vk": 69, "mods": ["windows"], "chars": "e", "shifted": "E", "expect": "app", "command": "System" },
+    { "name": "n", "vk": 78, "mods": ["control", "shift"], "chars": "n", "shifted": "N", "expect": "app", "command": "NewWindow" },
+    { "name": "w", "vk": 87, "mods": ["control", "shift"], "chars": "w", "shifted": "W", "expect": "app", "command": "CloseWindow" },
+    { "name": "o", "vk": 79, "mods": ["control", "shift"], "chars": "o", "shifted": "O", "expect": "app", "command": "Switcher" },
+    { "name": "=", "vk": 187, "mods": ["control", "shift"], "chars": "=", "shifted": "+", "expect": "app", "command": "TextBigger" },
+    { "name": "-", "vk": 189, "mods": ["control", "shift"], "chars": "-", "shifted": "_", "expect": "app", "command": "TextSmaller" },
+    { "name": "0", "vk": 48, "mods": ["control", "shift"], "chars": "0", "shifted": ")", "expect": "app", "command": "TextReset" },
+    { "name": ",", "vk": 188, "mods": ["control", "shift"], "chars": ",", "shifted": "<", "expect": "app", "command": "Settings" },
+    { "name": "n", "vk": 78, "mods": ["control"], "chars": "n", "shifted": "N", "expect": "<C-n>", "note": "plain Ctrl chords stay nvim's" },
+    { "name": "n", "vk": 78, "mods": ["control", "alt", "shift"], "chars": "n", "shifted": "N", "expect": "<C-M-S-n>", "note": "with Alt too, it's nvim's" },
+    { "name": "=", "vk": 187, "mods": ["control"], "chars": "=", "shifted": "+", "expect": "<C-=>" }
   ]
 }

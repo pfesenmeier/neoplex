@@ -48,7 +48,11 @@ public sealed partial class MainWindow : Window
         Canvas.PointerReleased += OnPointerReleased;
         Canvas.PointerWheelChanged += OnPointerWheelChanged;
         Activated += OnActivated;
-        Closed += (_, _) => _client?.Terminate();
+        Closed += (_, _) =>
+        {
+            _client?.Terminate();
+            _renderer.Dispose();
+        };
     }
 
     // MARK: nvim

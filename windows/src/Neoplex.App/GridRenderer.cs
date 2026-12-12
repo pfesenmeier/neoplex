@@ -23,7 +23,7 @@ public readonly record struct CellMetrics(float CellWidth, float CellHeight, flo
 /// by full name, box drawing, ligatures, glyph caching, pixel snapping
 /// beyond rects (W6, W7).
 /// </remarks>
-public sealed class GridRenderer
+public sealed class GridRenderer : IDisposable
 {
     /// <summary>Space around the grid, in DIPs.</summary>
     public const float Padding = 4;
@@ -54,6 +54,16 @@ public sealed class GridRenderer
     private readonly Dictionary<int, int> _fallback = [];
     /// <summary>How far text sits below the top of its cell: half of linespace.</summary>
     private float _textTop;
+    /// <summary>Attributes and colors by highlight id, filled during one frame and cleared at the start of the next.</summary>
+    private readonly Dictionary<int, (HighlightAttributes Attrs, Colors Colors)> _resolved = [];
+    private readonly CanvasStrokeStyle _dotted = new() { DashStyle = CanvasDashStyle.Dot };
+    private readonly CanvasStrokeStyle _dashed = new() { DashStyle = CanvasDashStyle.Dash };
+
+    public void Dispose()
+    {
+        _dotted.Dispose();
+        _dashed.Dispose();
+    }
 
     /// <summary>
     /// Builds the fonts from guifont and linespace and measures the cell.
@@ -140,6 +150,25 @@ public sealed class GridRenderer
         return new Colors(ToColor(fg), ToColor(bg), ToColor(a.Special ?? d.Special), defaultBg);
     }
 
+    /// <summary>A highlight's attributes and colors, resolved once per frame.</summary>
+    private (HighlightAttributes Attrs, Colors Colors) Lookup(UiModel model, int hl)
+    {
+        if (!_resolved.TryGetValue(hl, out var r))
+        {
+            var attrs = model.Attributes(hl);
+            r = (attrs, Resolve(model, attrs));
+            _resolved[hl] = r;
+        }
+        return r;
+    }
+
+    /// <summary>A run of cells that are each one plain ASCII character, as one string.</summary>
+    private static string AsciiRun(Cell[] row, int start, int length) =>
+        string.Create(length, (row, start), static (dst, s) =>
+        {
+            for (int i = 0; i < dst.Length; i++) dst[i] = s.row[s.start + i].Text[0];
+        });
+
     private static bool IsPlainAscii(string text) => text.Length == 1 && text[0] is >= ' ' and <= '~';
 
     /// <summary>Left edge of a column, snapped to the pixel grid so neighbouring fills don't leave seams.</summary>
@@ -151,6 +180,7 @@ public sealed class GridRenderer
         if (!model.Grids.TryGetValue(1, out var grid)) return;
         ds.TextAntialiasing = CanvasTextAntialiasing.ClearType;
         var m = Metrics;
+        _resolved.Clear();
 
         for (int r = 0; r < grid.Height; r++)
         {
@@ -162,7 +192,7 @@ public sealed class GridRenderer
             {
                 int start = c, hl = row[c].HlId;
                 while (c < row.Length && row[c].HlId == hl) c++;
-                var colors = Resolve(model, model.Attributes(hl));
+                var colors = Lookup(model, hl).Colors;
                 if (!colors.DefaultBg) ds.FillRectangle(X(start), y, X(c) - X(start), m.CellHeight, colors.Bg);
             }
 
@@ -170,14 +200,13 @@ public sealed class GridRenderer
             for (int c = 0; c < row.Length;)
             {
                 int start = c, hl = row[c].HlId;
-                var attrs = model.Attributes(hl);
-                var colors = Resolve(model, attrs);
+                var (attrs, colors) = Lookup(model, hl);
                 int style = (attrs.Bold ? 1 : 0) | (attrs.Italic ? 2 : 0);
 
                 if (IsPlainAscii(row[c].Text))
                 {
                     while (c < row.Length && row[c].HlId == hl && IsPlainAscii(row[c].Text)) c++;
-                    var text = string.Concat(row.AsSpan(start, c - start).ToArray().Select(x => x.Text));
+                    var text = AsciiRun(row, start, c - start);
                     if (!string.IsNullOrWhiteSpace(text)) ds.DrawText(text, X(start), y + _textTop, colors.Fg, _formats[0][style]);
                 }
                 else
@@ -216,8 +245,7 @@ public sealed class GridRenderer
                 break;
             case UnderlineStyle.Underdotted:
             case UnderlineStyle.Underdashed:
-                var style = new CanvasStrokeStyle { DashStyle = u == UnderlineStyle.Underdotted ? CanvasDashStyle.Dot : CanvasDashStyle.Dash };
-                ds.DrawLine(x0, uy, x1, uy, color, m.Thickness, style);
+                ds.DrawLine(x0, uy, x1, uy, color, m.Thickness, u == UnderlineStyle.Underdotted ? _dotted : _dashed);
                 break;
             case UnderlineStyle.Undercurl:
                 using (var builder = new CanvasPathBuilder(ds))

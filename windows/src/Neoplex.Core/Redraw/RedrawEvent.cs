@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using Neoplex.Core.MsgPack;
 
 namespace Neoplex.Core.Redraw;
@@ -131,8 +132,8 @@ public abstract record RedrawEvent
     public sealed record Unknown(string Name, IReadOnlyList<MsgPackValue> Args) : RedrawEvent;
     public sealed record Malformed(string Name, IReadOnlyList<MsgPackValue> Args) : RedrawEvent;
 
-    private static readonly HashSet<string> SimpleNames =
-        ["mouse_on", "mouse_off", "busy_start", "busy_stop", "bell", "visual_bell", "suspend", "update_menu"];
+    private static readonly FrozenSet<string> SimpleNames = FrozenSet.Create(
+        "mouse_on", "mouse_off", "busy_start", "busy_stop", "bell", "visual_bell", "suspend", "update_menu");
 
     /// <summary>
     /// Decodes the params of a <c>redraw</c> notification: a list of batches
@@ -156,62 +157,62 @@ public abstract record RedrawEvent
         MsgPackValue? At(int i) => i < a.Count ? a[i] : null;
         int? Int(int i) => At(i)?.IntValue;
         string? Str(int i) => At(i)?.StringValue;
-        var bad = new Malformed(name, a);
+        Malformed Bad() => new(name, a);
 
         switch (name)
         {
             case "mode_info_set":
-                if (At(0)?.BoolValue is not bool enabled || At(1)?.ArrayValue is not { } modes) return bad;
+                if (At(0)?.BoolValue is not bool enabled || At(1)?.ArrayValue is not { } modes) return Bad();
                 return new ModeInfoSet(enabled, modes.Select(ModeInfo.From).ToArray());
             case "mode_change":
-                return Str(0) is string mode && Int(1) is int index ? new ModeChange(mode, index) : bad;
+                return Str(0) is string mode && Int(1) is int index ? new ModeChange(mode, index) : Bad();
             case "option_set":
-                return Str(0) is string opt && At(1) is { } value ? new OptionSet(opt, value) : bad;
+                return Str(0) is string opt && At(1) is { } value ? new OptionSet(opt, value) : Bad();
             case "set_title":
-                return Str(0) is string title ? new SetTitle(title) : bad;
+                return Str(0) is string title ? new SetTitle(title) : Bad();
             case "set_icon":
-                return Str(0) is string icon ? new SetIcon(icon) : bad;
+                return Str(0) is string icon ? new SetIcon(icon) : Bad();
             case "chdir":
-                return Str(0) is string path ? new Chdir(path) : bad;
+                return Str(0) is string path ? new Chdir(path) : Bad();
             case "flush":
                 return Flush.Instance;
             case "restart":
-                return Str(0) is string raddr ? new Restart(raddr, At(1) ?? MsgPackValue.EmptyMap) : bad;
+                return Str(0) is string raddr ? new Restart(raddr, At(1) ?? MsgPackValue.EmptyMap) : Bad();
             case "connect":
-                return Str(0) is string caddr ? new Connect(caddr) : bad;
+                return Str(0) is string caddr ? new Connect(caddr) : Bad();
 
             case "default_colors_set":
                 if (At(0)?.Int64Value is not long fg || At(1)?.Int64Value is not long bg || At(2)?.Int64Value is not long sp)
-                    return bad;
+                    return Bad();
                 // nvim sends -1 for a color that is not set, e.g. after `:hi clear Normal`.
                 static uint? Color(long v) => v < 0 ? null : unchecked((uint)v);
                 return new DefaultColorsSet(Color(fg), Color(bg), Color(sp));
             case "hl_attr_define":
-                if (Int(0) is not int id || At(1) is not { Kind: MsgPackKind.Map } rgb) return bad;
+                if (Int(0) is not int id || At(1) is not { Kind: MsgPackKind.Map } rgb) return Bad();
                 return new HlAttrDefine(id, HighlightAttributes.From(rgb));
             case "hl_group_set":
-                return Str(0) is string group && Int(1) is int gid ? new HlGroupSet(group, gid) : bad;
+                return Str(0) is string group && Int(1) is int gid ? new HlGroupSet(group, gid) : Bad();
 
             case "grid_resize":
-                return Int(0) is int g && Int(1) is int w && Int(2) is int h ? new GridResize(g, w, h) : bad;
+                return Int(0) is int g && Int(1) is int w && Int(2) is int h ? new GridResize(g, w, h) : Bad();
             case "grid_clear":
-                return Int(0) is int cg ? new GridClear(cg) : bad;
+                return Int(0) is int cg ? new GridClear(cg) : Bad();
             case "grid_destroy":
-                return Int(0) is int dg ? new GridDestroy(dg) : bad;
+                return Int(0) is int dg ? new GridDestroy(dg) : Bad();
             case "grid_cursor_goto":
-                return Int(0) is int pg && Int(1) is int row && Int(2) is int col ? new GridCursorGoto(pg, row, col) : bad;
+                return Int(0) is int pg && Int(1) is int row && Int(2) is int col ? new GridCursorGoto(pg, row, col) : Bad();
             case "grid_scroll":
                 if (Int(0) is not int sg || Int(1) is not int top || Int(2) is not int bot || Int(3) is not int left
                     || Int(4) is not int right || Int(5) is not int rows)
-                    return bad;
+                    return Bad();
                 return new GridScroll(sg, top, bot, left, right, rows);
             case "grid_line":
                 if (Int(0) is not int lg || Int(1) is not int lrow || Int(2) is not int lcol || At(3)?.ArrayValue is not { } raw)
-                    return bad;
+                    return Bad();
                 var cells = new GridLineCell[raw.Count];
                 for (int i = 0; i < raw.Count; i++)
                 {
-                    if (raw[i].ArrayValue is not { Count: > 0 } parts || parts[0].StringValue is not string text) return bad;
+                    if (raw[i].ArrayValue is not { Count: > 0 } parts || parts[0].StringValue is not string text) return Bad();
                     int? hl = parts.Count > 1 ? parts[1].IntValue : null;
                     int repeat = parts.Count > 2 ? parts[2].IntValue ?? 1 : 1;
                     cells[i] = new GridLineCell(text, hl, repeat);

@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- No WinUI and no Windows APIs, so it builds and tests anywhere (docs/windows.md, Architecture). -->
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <RootNamespace>Neoplex.Core</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Neoplex.Core.Tests" />
+  </ItemGroup>
+
+</Project>

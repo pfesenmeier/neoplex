@@ -99,7 +99,7 @@ public sealed record ModeInfo
 /// newer nvim never breaks decoding. Events whose arguments don't match the
 /// expected shape decode as <see cref="Malformed"/>.
 /// </remarks>
-public abstract record RedrawEvent
+public closed record RedrawEvent
 {
     // Global
     public sealed record ModeInfoSet(bool CursorStyleEnabled, IReadOnlyList<ModeInfo> Modes) : RedrawEvent;

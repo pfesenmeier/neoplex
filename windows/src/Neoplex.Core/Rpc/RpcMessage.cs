@@ -3,7 +3,7 @@ using Neoplex.Core.MsgPack;
 namespace Neoplex.Core.Rpc;
 
 /// <summary>A msgpack-rpc message, as described in nvim's <c>:h rpc</c>.</summary>
-public abstract record RpcMessage
+public closed record RpcMessage
 {
     public sealed record Request(uint Id, string Method, IReadOnlyList<MsgPackValue> Params) : RpcMessage;
     public sealed record Response(uint Id, MsgPackValue Error, MsgPackValue Result) : RpcMessage;
@@ -40,7 +40,6 @@ public abstract record RpcMessage
         Request r => MsgPackValue.Array(MsgPackValue.Int(RequestType), MsgPackValue.UInt(r.Id), r.Method, MsgPackValue.Array(r.Params)),
         Response r => MsgPackValue.Array(MsgPackValue.Int(ResponseType), MsgPackValue.UInt(r.Id), r.Error, r.Result),
         Notification n => MsgPackValue.Array(MsgPackValue.Int(NotificationType), n.Method, MsgPackValue.Array(n.Params)),
-        _ => throw new InvalidOperationException(),
     };
 
     public byte[] Encode() => MsgPackWriter.Encode(ToMsgPack());

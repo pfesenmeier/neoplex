@@ -28,7 +28,6 @@ try
             RpcMessage.Request r => $"{r.Method} [{string.Join(", ", r.Params)}]",
             RpcMessage.Notification n => $"notify {n.Method} [{string.Join(", ", n.Params)}]",
             RpcMessage.Response r => $"response {r.Id}",
-            _ => "",
         };
         Console.WriteLine($"{m.Timestamp / 1_000_000,8}ms {line}");
     }

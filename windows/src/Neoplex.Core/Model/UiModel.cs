@@ -184,6 +184,12 @@ public sealed class UiModel
             case RedrawEvent.Flush:
                 FlushCount++;
                 break;
+
+            // No model state, as in the Mac app's Model.apply. Listed so that ignoring
+            // them is a choice: the text snapshot must match the Mac app's.
+            case RedrawEvent.SetIcon or RedrawEvent.Chdir or RedrawEvent.Simple
+                or RedrawEvent.Restart or RedrawEvent.Connect or RedrawEvent.Unknown or RedrawEvent.Malformed:
+                break;
         }
     }
 

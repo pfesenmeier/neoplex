@@ -96,6 +96,79 @@ public class MsgPackTests
         Assert.Equal(0, decoder.PendingByteCount);
     }
 
+    private static V EveryKind() => V.Array(
+        V.Nil, true, false, 1.5, (V)(float)1.5, "héllo", new string('x', 40), new string('y', 300), new string('z', 70000),
+        V.Binary([1, 2, 3]), V.Binary(new byte[300]), V.Binary(new byte[70000]),
+        V.Ext(1, [0x05]), V.Ext(1, [1, 2]), V.Ext(1, [1, 2, 3, 4]), V.Ext(1, new byte[8]), V.Ext(1, new byte[16]),
+        V.Ext(2, [1, 2, 3]), V.Ext(2, new byte[300]), V.Ext(2, new byte[70000]),
+        -1, -100, -1000, -100000, -10000000000, 200, 1000, 100000, 10000000000, V.UInt(ulong.MaxValue),
+        V.Map(("a", 1), ("b", V.Array(1, 2, 3))),
+        V.Map(Enumerable.Range(0, 20).Select(i => ($"k{i}", (V)i)).ToArray()),
+        V.Map(Enumerable.Range(0, 70000).Select(i => new KeyValuePair<V, V>(i, i)).ToArray()),
+        V.Array(Enumerable.Range(0, 20).Select(i => (V)i)),
+        V.Array(Enumerable.Range(0, 70000).Select(i => (V)i)));
+
+    [Fact]
+    public void TrySkipAgreesWithNextOnLength()
+    {
+        foreach (var item in EveryKind().ArrayValue!.Append(EveryKind()))
+        {
+            var bytes = MsgPackWriter.Encode(item);
+            var reader = new MsgPackReader(bytes);
+            reader.Next();
+            Assert.True(MsgPackReader.TrySkip(bytes, out int length), item.ToString());
+            Assert.Equal(reader.Offset, length);
+            // Every proper prefix is incomplete.
+            for (int cut = 0; cut < Math.Min(bytes.Length, 64); cut++)
+                Assert.False(MsgPackReader.TrySkip(bytes.AsSpan(0, cut), out _));
+            Assert.False(MsgPackReader.TrySkip(bytes.AsSpan(0, bytes.Length - 1), out _));
+        }
+    }
+
+    [Fact]
+    public void TrySkipThrowsLikeNext()
+    {
+        Assert.Equal(MsgPackDecodeError.InvalidMarker,
+            Assert.Throws<MsgPackDecodeException>(() => MsgPackReader.TrySkip([0x92, 0x01, 0xC1], out _)).Error);
+        var deep = Enumerable.Repeat((byte)0x91, 200).Append((byte)0xC0).ToArray();
+        Assert.Equal(MsgPackDecodeError.TooDeep,
+            Assert.Throws<MsgPackDecodeException>(() => MsgPackReader.TrySkip(deep, out _)).Error);
+    }
+
+    [Fact]
+    public void StreamDecoderGivesTheSameValuesByteByByteAsAtOnce()
+    {
+        // Big enough that the decoder's buffer grows and moves mid-value.
+        var bytes = MsgPackWriter.Encode(EveryKind()).Concat(MsgPackWriter.Encode(V.Array("x", 1))).ToArray();
+
+        var whole = new MsgPackStreamDecoder();
+        whole.Append(bytes);
+        var expected = new List<V>();
+        while (whole.Next() is { } v) expected.Add(v);
+
+        var trickle = new MsgPackStreamDecoder();
+        var actual = new List<V>();
+        foreach (var b in bytes)
+        {
+            trickle.Append([b]);
+            while (trickle.Next() is { } v) actual.Add(v);
+        }
+        Assert.Equal(2, expected.Count);
+        Assert.Equal(expected, actual);
+        Assert.Equal(0, trickle.PendingByteCount);
+    }
+
+    [Fact]
+    public void TrySkipOnAHugeTruncatedHeaderAllocatesNothing()
+    {
+        byte[] header = [0xdd, 0xff, 0xff, 0xff, 0xff];
+        MsgPackReader.TrySkip(header, out _); // warm up
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        Assert.False(MsgPackReader.TrySkip(header, out _));
+        Assert.False(MsgPackReader.TrySkip([0xdb, 0xff, 0xff, 0xff, 0xff], out _));
+        Assert.Equal(before, GC.GetAllocatedBytesForCurrentThread());
+    }
+
     [Fact]
     public void NvimHandles()
     {

@@ -63,6 +63,143 @@ public struct MsgPackReader
         }
     }
 
+    /// <summary>
+    /// Finds the length of the first value in <paramref name="bytes"/> by walking headers only.
+    /// Allocates nothing. Returns false when the input ends before the value does.
+    /// </summary>
+    /// <remarks>
+    /// Same limits as <see cref="Next"/>: throws for InvalidMarker and TooDeep, and
+    /// treats a length that claims more bytes than remain as truncated.
+    /// </remarks>
+    public static bool TrySkip(ReadOnlySpan<byte> bytes, out int length)
+    {
+        Span<long> left = stackalloc long[SkipStackSize];
+        var state = SkipState.Start(left);
+        bool complete = Skip(bytes, ref state, left);
+        length = complete ? state.Offset : 0;
+        return complete;
+    }
+
+    /// <summary>Size of the stack <see cref="Skip"/> needs: one count per nesting level.</summary>
+    internal const int SkipStackSize = MaxDepth + 1;
+
+    /// <summary>Where a skip stopped: always at a value boundary, so it can resume when more bytes arrive.</summary>
+    internal struct SkipState
+    {
+        /// <summary>Bytes skipped so far, from the start of the value.</summary>
+        public int Offset;
+        /// <summary>Nesting level of the next value. left[Depth] values remain at that level.</summary>
+        public int Depth;
+
+        public static SkipState Start(Span<long> left)
+        {
+            left[0] = 1;
+            return default;
+        }
+    }
+
+    /// <summary>
+    /// Skips the rest of one value, resuming from <paramref name="state"/>. On false the
+    /// state is left at the last value boundary reached, ready to resume once more
+    /// bytes are appended to <paramref name="b"/>.
+    /// </summary>
+    internal static bool Skip(ReadOnlySpan<byte> b, ref SkipState state, Span<long> left)
+    {
+        // Plain locals with no try/finally and no ref uses, so the JIT keeps them in registers.
+        // The current level's count lives in `remaining`; left[] holds only the levels above.
+        int o = state.Offset;
+        int depth = state.Depth;
+        long remaining = left[depth];
+        while (true)
+        {
+            while (remaining == 0)
+            {
+                if (depth == 0) goto Done;
+                remaining = left[--depth];
+            }
+            // Same order as ReadValue: depth first, then bytes.
+            if (depth >= MaxDepth) throw new MsgPackDecodeException(MsgPackDecodeError.TooDeep);
+            if (o >= b.Length) goto Done;
+
+            int p = o;
+            byte marker = b[p++];
+
+            // Fast paths for what redraw is mostly made of: small ints, short strings, small arrays.
+            if (marker <= 0x7F || marker >= 0xE0)
+            {
+                o = p;
+                remaining--;
+                continue;
+            }
+            if (marker is >= 0xA0 and <= 0xBF)
+            {
+                int len = marker & 0x1F;
+                if (len > b.Length - p) goto Done;
+                o = p + len;
+                remaining--;
+                continue;
+            }
+
+            long payload = 0;   // bytes to skip after the header
+            long children = 0;  // values one level down; a map pair counts as two
+            int lengthSize = 0; // size of a length field that follows the marker
+            switch (marker)
+            {
+                case <= 0x8F: children = (marker & 0x0F) * 2L; break;
+                case <= 0x9F: children = marker & 0x0F; break;
+                case 0xC0 or 0xC2 or 0xC3: break;
+                case 0xC1: throw new MsgPackDecodeException(MsgPackDecodeError.InvalidMarker, "invalid marker 0xC1");
+                case 0xC4 or 0xC7 or 0xD9: lengthSize = 1; break;
+                case 0xC5 or 0xC8 or 0xDA or 0xDC or 0xDE: lengthSize = 2; break;
+                case 0xC6 or 0xC9 or 0xDB or 0xDD or 0xDF: lengthSize = 4; break;
+                case 0xCC or 0xD0: payload = 1; break;
+                case 0xCD or 0xD1: payload = 2; break;
+                case 0xCA or 0xCE or 0xD2: payload = 4; break;
+                case 0xCB or 0xCF or 0xD3: payload = 8; break;
+                // Fixext: a type byte, then the data.
+                case 0xD4: payload = 2; break;
+                case 0xD5: payload = 3; break;
+                case 0xD6: payload = 5; break;
+                case 0xD7: payload = 9; break;
+                case 0xD8: payload = 17; break;
+            }
+            if (lengthSize != 0)
+            {
+                if (lengthSize > b.Length - p) goto Done;
+                long length = lengthSize switch
+                {
+                    1 => b[p],
+                    2 => BinaryPrimitives.ReadUInt16BigEndian(b[p..]),
+                    _ => BinaryPrimitives.ReadUInt32BigEndian(b[p..]),
+                };
+                p += lengthSize;
+                switch (marker)
+                {
+                    case 0xC7 or 0xC8 or 0xC9: payload = length + 1; break; // ext: type byte, then data
+                    case 0xDC or 0xDD: children = length; break;
+                    case 0xDE or 0xDF: children = length * 2; break;
+                    default: payload = length; break; // bin, str
+                }
+            }
+            // Every child takes at least one byte: the same bound ReadArray and ReadMap use.
+            if (payload > b.Length - p || children > b.Length - p) goto Done;
+
+            o = p + (int)payload;
+            remaining--;
+            if (children > 0)
+            {
+                left[depth++] = remaining;
+                remaining = children;
+            }
+        }
+
+    Done:
+        left[depth] = remaining;
+        state.Offset = o;
+        state.Depth = depth;
+        return depth == 0 && remaining == 0;
+    }
+
     private MsgPackValue ReadValue(int depth)
     {
         if (depth >= MaxDepth) throw new MsgPackDecodeException(MsgPackDecodeError.TooDeep);
@@ -206,6 +343,12 @@ public sealed class MsgPackStreamDecoder
     private int _start;
     private int _end;
 
+    // Progress of the skip over the value at _start. Offsets are relative to _start,
+    // so they stay valid when Append moves the pending bytes.
+    private readonly long[] _skipLeft = new long[MsgPackReader.SkipStackSize];
+    private MsgPackReader.SkipState _skip;
+    private bool _skipping;
+
     /// <summary>Bytes received but not yet decoded into a value.</summary>
     public int PendingByteCount => _end - _start;
 
@@ -238,17 +381,20 @@ public sealed class MsgPackStreamDecoder
     public MsgPackValue? Next()
     {
         if (_start == _end) return null;
-        var reader = new MsgPackReader(_buffer, _start, _end);
-        try
+        // Build the value only once all of it is here, so a partial message is
+        // never decoded and thrown away. The skip resumes where the last call
+        // stopped, so a big message is walked once however many reads it spans.
+        if (!_skipping)
         {
-            var value = reader.Next();
-            _start = reader.Offset;
-            if (_start == _end) _start = _end = 0;
-            return value;
+            _skip = MsgPackReader.SkipState.Start(_skipLeft);
+            _skipping = true;
         }
-        catch (MsgPackDecodeException e) when (e.Error == MsgPackDecodeError.Truncated)
-        {
-            return null;
-        }
+        if (!MsgPackReader.Skip(_buffer.AsSpan(_start, _end - _start), ref _skip, _skipLeft)) return null;
+        _skipping = false;
+        int length = _skip.Offset;
+        var value = new MsgPackReader(_buffer, _start, _start + length).Next();
+        _start += length;
+        if (_start == _end) _start = _end = 0;
+        return value;
     }
 }

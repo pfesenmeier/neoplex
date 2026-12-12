@@ -1,6 +1,8 @@
 # .NET 10 and 11 features for the Windows C# code
 
-Status (2026-12-12): **draft.** Nothing here is measured or changed yet.
+Status (2026-12-12): **items 1 and 5 to 9 done, item 2 dropped, 3 and 4 not started.** One commit
+each. Item 2 cost more time than it saved in allocations; the numbers are in
+[baseline.md](../windows/tools/Neoplex.Benchmarks/baseline.md#net-10-and-11-features).
 
 The Windows code already targets `net11.0` (C# 15), and the
 [performance pass](windows-perf-plan.md) used the .NET 8 and 9 features that fit:
@@ -85,7 +87,8 @@ compiler knows that, it can check that every switch handles every case.
 saying so. A check makes that a choice someone made on purpose, which matters
 because the text snapshot has to match the Mac app's.
 
-TODO: confirm the shipped syntax.
+C# 15 shipped it as the `closed` modifier: `public closed record RedrawEvent`. A switch
+expression that misses a case warns with CS8509.
 
 ### 6. A single-file app for neoplex-replay (.NET 10 SDK)
 

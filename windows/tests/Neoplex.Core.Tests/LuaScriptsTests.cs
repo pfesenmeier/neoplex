@@ -18,7 +18,8 @@ public class LuaScriptsTests
     [Fact]
     public void ScriptsCompileInNvim()
     {
-        if (NvimLocator.Find() is not string nvim) return;
+        var nvim = NvimLocator.Find();
+        Assert.SkipWhen(nvim is null, "no nvim on PATH");
         var dir = Directory.CreateTempSubdirectory("neoplex-lua-");
         try
         {

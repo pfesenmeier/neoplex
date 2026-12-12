@@ -15,7 +15,7 @@ public class ConPtyTests
     [Fact]
     public void BundledFilesAreLaidOutAsConptyDllExpects()
     {
-        if (!OperatingSystem.IsWindows()) return;
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "ConPTY is Windows only");
         Assert.True(File.Exists(Path.Combine(ConPtyDir, "conpty.dll")));
         Assert.True(File.Exists(Path.Combine(ConPtyDir, "x64", "OpenConsole.exe")));
         Assert.True(File.Exists(Path.Combine(ConPtyDir, "arm64", "OpenConsole.exe")));
@@ -24,14 +24,18 @@ public class ConPtyTests
     [Fact]
     public async Task PtyJobsUseTheBundledConPty()
     {
-        if (!OperatingSystem.IsWindows() || NvimLocator.Find() is not string nvim) return;
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "ConPTY is Windows only");
+        var nvim = NvimLocator.Find();
+        Assert.SkipWhen(nvim is null, "no nvim on PATH");
         Assert.True(await OpenConsoleRunsForAPtyJob(nvim, [ConPtyDir]), "no OpenConsole.exe from the bundled ConPTY ran");
     }
 
     [Fact]
     public async Task WithoutThePrefixNvimUsesTheSystemConPty()
     {
-        if (!OperatingSystem.IsWindows() || NvimLocator.Find() is not string nvim) return;
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "ConPTY is Windows only");
+        var nvim = NvimLocator.Find();
+        Assert.SkipWhen(nvim is null, "no nvim on PATH");
         Assert.False(await OpenConsoleRunsForAPtyJob(nvim, []), "the bundled OpenConsole.exe ran without being on PATH");
     }
 

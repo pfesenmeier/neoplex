@@ -11,36 +11,8 @@ public enum ClipboardProvider {
     public static let setMethod = "neoplex.clipboard_set"
     public static let getMethod = "neoplex.clipboard_get"
 
-    public static let installLua = """
-        if vim.g.clipboard ~= nil then return end
-        local function gui_chan()
-          for _, ui in ipairs(vim.api.nvim_list_uis()) do
-            local ok, info = pcall(vim.api.nvim_get_chan_info, ui.chan)
-            if ok and info.client and info.client.name == 'neoplex' then return ui.chan end
-          end
-        end
-        local function copy(lines, regtype)
-          local chan = gui_chan()
-          if chan then
-            vim.rpcrequest(chan, '\(setMethod)', lines, regtype)
-          else
-            local text = table.concat(lines, '\\n')
-            vim.system({ 'pbcopy' }, { stdin = text }):wait()
-          end
-        end
-        local function paste()
-          local chan = gui_chan()
-          if chan then return vim.rpcrequest(chan, '\(getMethod)') end
-          local out = vim.system({ 'pbpaste' }, { text = true }):wait().stdout or ''
-          return { vim.split(out, '\\n', { plain = true }), '' }
-        end
-        vim.g.clipboard = {
-          name = 'neoplex',
-          copy = { ['+'] = copy, ['*'] = copy },
-          paste = { ['+'] = paste, ['*'] = paste },
-          cache_enabled = 0,
-        }
-        """
+    /// Takes the two method names as arguments.
+    public static let installLua = LuaScripts.source("clipboard")
 
     /// The text to put on the system clipboard. nvim already ends a linewise
     /// register with an empty line, so the text ends with a newline.

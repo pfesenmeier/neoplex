@@ -10,4 +10,9 @@
     <InternalsVisibleTo Include="Neoplex.Core.Tests" />
   </ItemGroup>
 
+  <!-- The Lua sent to nvim, shared with the Mac app (SwiftPM needs it inside its target). -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\..\Sources\NeoplexCore\Lua\*.lua" LogicalName="Lua/%(Filename)%(Extension)" />
+  </ItemGroup>
+
 </Project>

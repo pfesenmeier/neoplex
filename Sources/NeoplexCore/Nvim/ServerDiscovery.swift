@@ -33,11 +33,7 @@ public struct KnownServer: Sendable, Equatable {
 /// nvim's socket directory and `~/.ssh/config` itself.
 public enum ServerDiscovery {
     /// Servers and SSH hosts, the same lists `:connect` with no argument shows.
-    static let listLua = """
-        local ok, ssh = pcall(require, 'vim.net._ssh')
-        local hosts = ok and ssh.get_hosts() or {}
-        return {vim.fn.serverlist({info = true}), hosts}
-        """
+    static let listLua = LuaScripts.source("server_list")
 
     /// The known servers, most recently active first, then SSH hosts.
     public static func list(from client: NvimClient?, environment: [String: String]) async -> [KnownServer] {

@@ -1,67 +1,60 @@
+using System.Text.Json;
 using Neoplex.Core.Input;
-using static Neoplex.Core.Input.KeyModifiers;
 
 namespace Neoplex.Core.Tests;
 
+/// <summary>The Windows cases in fixtures/keys.json, shared with the Mac tests.</summary>
 public class KeyTranslatorTests
 {
-    private static string? Keys(int vk, KeyModifiers mods, string? chars = null, string? shifted = null, bool altGr = false) =>
-        KeyTranslator.Translate(new KeyPress(vk, mods, chars, shifted, altGr)) switch
+    private static readonly JsonElement Table =
+        JsonDocument.Parse(File.ReadAllText(Path.Combine(TestPaths.RepoRoot, "fixtures", "keys.json"))).RootElement;
+
+    public static IEnumerable<object[]> WindowsCases() =>
+        Table.GetProperty("windows").EnumerateArray().Select((c, i) => new object[] { i, Label(c) });
+
+    public static IEnumerable<object[]> EscapeCases() =>
+        Table.GetProperty("escape").EnumerateArray().Select(c => new object[] { c.GetProperty("text").GetString()!, c.GetProperty("expect").GetString()! });
+
+    [Theory]
+    [MemberData(nameof(WindowsCases))]
+    public void Translates(int index, string label)
+    {
+        var c = Table.GetProperty("windows")[index];
+        var mods = KeyModifiers.None;
+        if (c.TryGetProperty("mods", out var list))
+            foreach (var m in list.EnumerateArray())
+                mods |= m.GetString() switch
+                {
+                    "shift" => KeyModifiers.Shift,
+                    "control" => KeyModifiers.Control,
+                    "alt" => KeyModifiers.Alt,
+                    "windows" => KeyModifiers.Windows,
+                    var other => throw new InvalidDataException($"unknown modifier {other} in {label}"),
+                };
+        var press = new KeyPress(
+            c.GetProperty("vk").GetInt32(), mods,
+            Optional(c, "chars"), Optional(c, "shifted"),
+            c.TryGetProperty("altGr", out var altGr) && altGr.GetBoolean());
+        var actual = KeyTranslator.Translate(press) switch
         {
             KeyAction.Input i => i.Keys,
             KeyAction.Text => "text",
             KeyAction.AppShortcut => "app",
             _ => null,
         };
+        Assert.Equal(c.GetProperty("expect").GetString(), actual);
+    }
 
     [Theory]
-    [InlineData(0x0D, None, "<CR>")]
-    [InlineData(0x1B, None, "<Esc>")]
-    [InlineData(0x08, None, "<BS>")]
-    [InlineData(0x09, Shift, "<S-Tab>")]
-    [InlineData(0x25, Control, "<C-Left>")]
-    [InlineData(0x26, Control | Alt | Shift, "<C-M-S-Up>")]
-    [InlineData(0x70, None, "<F1>")]
-    [InlineData(0x87, None, "<F24>")]
-    [InlineData(0x2E, None, "<Del>")]
-    public void SpecialKeys(int vk, KeyModifiers mods, string expected) => Assert.Equal(expected, Keys(vk, mods));
+    [MemberData(nameof(EscapeCases))]
+    public void Escapes(string text, string expected) => Assert.Equal(expected, KeyTranslator.Escape(text));
 
-    [Fact]
-    public void PlainTypingIsText()
+    private static string? Optional(JsonElement c, string name) =>
+        c.TryGetProperty(name, out var v) ? v.GetString() : null;
+
+    private static string Label(JsonElement c)
     {
-        Assert.Equal("text", Keys('A', None, "a", "A"));
-        Assert.Equal("text", Keys('A', Shift, "a", "A"));
-        Assert.Equal("text", Keys(0x20, None, " ", " "));
+        var mods = c.TryGetProperty("mods", out var list) ? string.Join("+", list.EnumerateArray().Select(m => m.GetString())) + "+" : "";
+        return mods + c.GetProperty("name").GetString();
     }
-
-    [Fact]
-    public void ControlAndAltChords()
-    {
-        Assert.Equal("<C-a>", Keys('A', Control, "a", "A"));
-        Assert.Equal("<C-S-a>", Keys('A', Control | Shift, "a", "A"));
-        Assert.Equal("<M-x>", Keys('X', Alt, "x", "X"));
-        Assert.Equal("<M-S-x>", Keys('X', Alt | Shift, "x", "X"));
-        Assert.Equal("<C-Space>", Keys(0x20, Control, " ", " "));
-        Assert.Equal("<C-@>", Keys('2', Control | Shift, "2", "@"));
-        Assert.Equal("<C-Bslash>", Keys(0xDC, Control, "\\", "|"));
-        Assert.Equal("<M-lt>", Keys(0xBC, Alt | Shift, ",", "<"));
-    }
-
-    [Fact]
-    public void NonLatinLayoutsFallBackToTheKeysLetter() =>
-        // Ctrl+С on a Russian layout is the C key.
-        Assert.Equal("<C-c>", Keys('C', Control, "с", "С"));
-
-    [Fact]
-    public void AltGrTypes() => Assert.Equal("text", Keys('Q', Control | Alt, "q", "Q", altGr: true));
-
-    [Fact]
-    public void AppKeepsAltF4AndWindowsKey()
-    {
-        Assert.Equal("app", Keys(0x73, Alt));
-        Assert.Equal("app", Keys('E', Windows, "e", "E"));
-    }
-
-    [Fact]
-    public void EscapesLessThan() => Assert.Equal("a<lt>b", KeyTranslator.Escape("a<b"));
 }

@@ -9,9 +9,11 @@ The first slice of W1 and W2:
 
 - **Neoplex.Core** (`net11.0`, no Windows APIs): msgpack codec, msgpack-rpc,
   typed redraw events, the UI model with copy-on-write snapshots, the
-  recording format, key translation for Windows, finding `nvim.exe`, and
-  an `nvim --embed` client. Ported from `Sources/NeoplexCore`.
-- **Conformance:** the Mac app's recordings in `Tests/Fixtures` replay to
+  recording format, key translation for Windows, finding `nvim.exe`, an
+  `nvim --embed` client, and the Lua both apps send, embedded from
+  `Sources/NeoplexCore/Lua`. Ported from `Sources/NeoplexCore`.
+- **Conformance:** the shared key table `fixtures/keys.json`, and the
+  recordings in `fixtures/replay` ([formats](../docs/recording-format.md)), which replay to
   the same screen nvim reported and to a **byte-identical** `.snapshot`
   (`ReplayFixtureTests`).
 - **Neoplex.App** (WinUI 3, unpackaged): one window on one embedded nvim.

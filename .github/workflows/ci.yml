@@ -1,0 +1,54 @@
+# The platform-neutral cores, on the platforms they claim to build on
+# (docs/windows.md, Conformance). The Mac app itself is tested on a Mac.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  NVIM_VERSION: v0.13.0
+
+jobs:
+  swift-linux:
+    name: NeoplexCore (Swift, Linux)
+    runs-on: ubuntu-24.04
+    container: swift:6.2-noble
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install nvim
+        run: |
+          apt-get update && apt-get install -y curl
+          curl -fsSL "https://github.com/neovim/neovim/releases/download/$NVIM_VERSION/nvim-linux-x86_64.tar.gz" | tar xz -C /opt
+          echo /opt/nvim-linux-x86_64/bin >> "$GITHUB_PATH"
+      - run: swift test
+
+  dotnet:
+    name: Neoplex.Core (C#, ${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: windows/global.json
+      - name: Install nvim (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          curl -fsSL "https://github.com/neovim/neovim/releases/download/$NVIM_VERSION/nvim-linux-x86_64.tar.gz" | tar xz -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/nvim-linux-x86_64/bin" >> "$GITHUB_PATH"
+      - name: Install nvim (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Invoke-WebRequest "https://github.com/neovim/neovim/releases/download/$env:NVIM_VERSION/nvim-win64.zip" -OutFile "$env:RUNNER_TEMP\nvim.zip"
+          Expand-Archive "$env:RUNNER_TEMP\nvim.zip" "$env:RUNNER_TEMP"
+          "$env:RUNNER_TEMP\nvim-win64\bin" | Out-File -Append $env:GITHUB_PATH
+      - run: dotnet test windows/tests/Neoplex.Core.Tests
+      - name: Build the app
+        if: runner.os == 'Windows'
+        run: dotnet build windows/src/Neoplex.App

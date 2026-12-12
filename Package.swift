@@ -7,7 +7,8 @@ var products: [Product] = [
 ]
 var targets: [Target] = [
     // Pure Swift, no AppKit. Must keep building on Linux.
-    .target(name: "NeoplexCore"),
+    // Lua/ holds the Lua sent to nvim; the Windows app embeds the same files.
+    .target(name: "NeoplexCore", resources: [.copy("Lua")]),
     .executableTarget(name: "neoplex-replay", dependencies: ["NeoplexCore"]),
     .testTarget(name: "NeoplexCoreTests", dependencies: ["NeoplexCore"]),
 ]

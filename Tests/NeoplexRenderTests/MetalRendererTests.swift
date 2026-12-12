@@ -19,7 +19,8 @@ struct MetalRendererTests {
     nonisolated(unsafe) static let metal = MetalRenderer(fonts: fonts)!
 
     static let fixtures = URL(fileURLWithPath: #filePath)
-        .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Fixtures")
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("fixtures/replay")
     static let diffs = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         .appendingPathComponent(".build/render-diffs")
@@ -273,7 +274,7 @@ struct MetalRendererTests {
         try Self.expectSame(m, size: size, name: "tall", coreText: ct, metal: mt)
     }
 
-    /// Each recording under Tests/Fixtures, at its last flush.
+    /// Each recording under fixtures/replay, at its last flush.
     @Test func recordedSessions() throws {
         let names = try FileManager.default.contentsOfDirectory(atPath: Self.fixtures.path).filter { $0.hasSuffix(".nvrec") }.sorted()
         #expect(!names.isEmpty)

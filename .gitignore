@@ -3,7 +3,7 @@
 *.nvrec
 
 # Recordings are local, except the test fixtures.
-!Tests/Fixtures/*.nvrec
+!fixtures/**/*.nvrec
 
 # Windows app (windows/)
 bin/

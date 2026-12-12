@@ -250,7 +250,7 @@ then just a host in `~/.ssh/config`, e.g. `Host ubuntu-wsl` →
 
 The Lua that both apps send (the attach script, the clipboard provider,
 the screen-layout query, the OSC status handler, discovery, and now the
-relay) moves into shared files under `lua/` (see W0), so the Mac and
+relay) moves into shared files under `Sources/NeoplexCore/Lua/` (see W0), so the Mac and
 Windows apps inject the same, versioned code.
 
 ## Look and feel: Windows 11 Notepad
@@ -644,7 +644,7 @@ handle this instead of leaving it to each user:
 
 The Mac app's replay fixtures are the cheapest guard against drift.
 
-- Move `Tests/Fixtures/` to a shared `fixtures/` at the repo root. Each
+- `fixtures/replay/` at the repo root holds the shared recordings. Each
   fixture is a recording (`.nvrec`), what nvim says is on screen
   (`.screen`) and the replayed model (`.snapshot`).
 - Write down the recording format v2 and the snapshot text format in
@@ -675,7 +675,7 @@ windows/src/Neoplex.Render/
 windows/src/Neoplex.App/
 windows/tests/...
 fixtures/                         shared recordings, snapshots, keys.json
-lua/                              shared injected Lua, the relay, discovery
+Sources/NeoplexCore/Lua/          shared injected Lua, the relay, discovery
 docs/                             shared; Windows-only notes in docs/windows/
 ```
 
@@ -694,15 +694,22 @@ one or two weeks, L is several weeks.
 
 Cheap now, and each item keeps the Mac app honest too.
 
-- Move fixtures to `fixtures/`; write `docs/recording-format.md`.
-- Turn `KeyTranslatorTests`' table into `fixtures/keys.json`.
-- Move injected Lua out of Swift string literals into `lua/`, loaded as
-  resources (attach, clipboard, screen layout, discovery, open files).
-- Keep `ChromePalette` and other pure logic free of AppKit, ideally in
-  `NeoplexCore`.
-- Add a Linux CI job for `NeoplexCore` (already listed as missing in
-  [testing.md](testing.md)), so the "platform-neutral core" claim is
-  checked.
+Status (2026-12-12): done except the last item, and the Mac half of the
+exit test, which needs a run of `scripts/test.sh` on a Mac.
+
+- Done: fixtures moved to `fixtures/replay/`; formats written down in
+  [recording-format.md](recording-format.md).
+- Done: `KeyTranslatorTests`' table is `fixtures/keys.json`, with Mac
+  and Windows sections.
+- Done: injected Lua moved out of Swift string literals into
+  `Sources/NeoplexCore/Lua/` (SwiftPM only takes resources from inside
+  the target), loaded as resources by the Mac app and embedded by
+  `Neoplex.Core` (attach, clipboard, screen layout, discovery, open files).
+- Done: `ChromePalette` moved to `NeoplexCore`.
+- Done: CI (`.github/workflows/ci.yml`) runs the Swift core tests on
+  Linux and the C# core tests on Linux and Windows. Getting there fixed
+  `LoginEnvironment` to build on Linux; four tests of Mac-only behavior
+  skip there.
 - Record fixtures for M9–M12 behavior as those land (multigrid, ext_*,
   tabs), so the Windows port inherits them.
 

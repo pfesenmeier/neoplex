@@ -10,10 +10,11 @@
   last `flush` (`--every` for each flush, `--events` for the raw events):
   characters, plus a compact highlight-id map and the highlights in use.
 - Rendering bugs become test cases: save the recording under
-  `Tests/Fixtures/`, commit the expected snapshot, and the test fails if
+  `fixtures/replay/`, commit the expected snapshot, and the test fails if
   the model changes. These tests need no GUI. On Linux,
   `Package.swift` leaves out the macOS-only targets, so `swift test` runs
-  just the core tests there. There is no Linux CI job yet.
+  just the core tests there; CI does this on every push
+  (`.github/workflows/ci.yml`).
 - `ReplayFixtureTests` holds the scenarios. `NEOPLEX_RECORD_FIXTURES=1
   scripts/test.sh --filter ReplayFixtureTests` records them again with the
   local nvim in one run. It saves the recording, what nvim says is on

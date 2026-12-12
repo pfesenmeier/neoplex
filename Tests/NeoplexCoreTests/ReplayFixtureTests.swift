@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import NeoplexCore
 
-/// Recordings in Tests/Fixtures, replayed into the model and compared with
+/// Recordings in fixtures/replay, replayed into the model and compared with
 /// the text snapshot committed next to each one, and with the screen text
 /// nvim itself reported (`screenstring()`) when the recording was made.
 ///
@@ -15,7 +15,8 @@ import Testing
 @Suite(.serialized)
 struct ReplayFixtureTests {
     static let fixtures = URL(fileURLWithPath: #filePath)
-        .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Fixtures")
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("fixtures/replay")
     static let env = ProcessInfo.processInfo.environment
 
     static var recordings: [URL] {

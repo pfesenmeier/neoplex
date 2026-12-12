@@ -18,6 +18,10 @@ app=.build/Neoplex.app
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS"
 cp "$bin" "$app/Contents/MacOS/Neoplex"
+# The Lua NeoplexCore sends to nvim. Code signing only allows it under Resources;
+# LuaScripts.swift looks there first.
+mkdir -p "$app/Contents/Resources"
+cp -R "$(dirname "$bin")/Neoplex_NeoplexCore.bundle" "$app/Contents/Resources/"
 
 cat > "$app/Contents/Info.plist" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>

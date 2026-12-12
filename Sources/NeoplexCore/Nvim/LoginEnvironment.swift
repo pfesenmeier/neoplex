@@ -73,14 +73,19 @@ public enum LoginEnvironment {
     /// (SIGTTOU/SIGTTIN) and only goes away at the timeout. A new session has
     /// no terminal to fight over.
     private static func spawnDetached(_ arguments: [String], environment: [String], stdout: Int32) throws -> pid_t {
+        #if canImport(Darwin)
         var actions: posix_spawn_file_actions_t?
+        var attributes: posix_spawnattr_t?
+        #else
+        var actions = posix_spawn_file_actions_t()
+        var attributes = posix_spawnattr_t()
+        #endif
         posix_spawn_file_actions_init(&actions)
         defer { posix_spawn_file_actions_destroy(&actions) }
         posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
         posix_spawn_file_actions_adddup2(&actions, stdout, 1)
         posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_WRONLY, 0)
 
-        var attributes: posix_spawnattr_t?
         posix_spawnattr_init(&attributes)
         defer { posix_spawnattr_destroy(&attributes) }
         // Default signal handling and an empty mask, as a fresh process would have.
@@ -92,10 +97,14 @@ public enum LoginEnvironment {
         posix_spawnattr_setsigmask(&attributes, &empty)
         // SETSID gives the shell its own session. CLOEXEC_DEFAULT keeps the app's
         // other descriptors (the nvim pipes) out of the shell.
-        posix_spawnattr_setflags(
-            &attributes,
-            Int16(POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK)
-        )
+        #if canImport(Darwin)
+        let flags = POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT
+        #else
+        // glibc has no CLOEXEC_DEFAULT, and Swift doesn't import its SETSID (0x80).
+        // Only the Mac app reads the login environment; this keeps the core building on Linux.
+        let flags: Int32 = 0x80
+        #endif
+        posix_spawnattr_setflags(&attributes, Int16(flags | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK))
 
         let argv = arguments.map { strdup($0) } + [nil]
         let envp = environment.map { strdup($0) } + [nil]

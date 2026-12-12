@@ -102,7 +102,7 @@ session through `--compare`.
 - Record frame times as the performance baseline for M7.
 
 **Status (2026-12-08):** built. The grid model is `NeoplexCore/Model`,
-the CoreText backend is `NeoplexRender`. Recordings in `Tests/Fixtures`
+the CoreText backend is `NeoplexRender`. Recordings in `fixtures/replay`
 replay to their committed snapshots and match the screen text nvim
 reported while recording. First baseline (debug build, 80x24, full redraw
 per frame, nvim 0.12.7): p50 6.1ms, p95 11.3ms. This counts only CPU

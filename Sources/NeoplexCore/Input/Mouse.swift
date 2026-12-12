@@ -234,17 +234,7 @@ public struct ScreenLayout: Sendable, Equatable {
     }
 
     /// Lua that returns the layout of the current tabpage, for `init(_:)`.
-    public static let lua = """
-        local wins = {}
-        for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
-          local i = vim.fn.getwininfo(w)[1]
-          local c = vim.api.nvim_win_get_config(w)
-          if i and not c.hide then
-            wins[#wins + 1] = {i.winrow - 1, i.wincol - 1, i.winbar, i.height, i.width, c.relative ~= ''}
-          end
-        end
-        return {vim.o.lines, vim.o.columns, vim.o.cmdheight, vim.o.mousescroll, wins}
-        """
+    public static let lua = LuaScripts.source("screen_layout")
 
     /// Reads what `lua` returned.
     public init?(_ value: MsgPackValue) {

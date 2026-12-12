@@ -284,7 +284,7 @@ public final class NvimClient: @unchecked Sendable {
                 lock.withLock { _info = ServerInfo(pid: Int32(truncatingIfNeeded: pid), hostname: hostname, servername: name) }
             }
             if options.installClipboard {
-                _ = try await rpc.request("nvim_exec_lua", [.string(ClipboardProvider.installLua), []])
+                _ = try await rpc.request("nvim_exec_lua", [.string(ClipboardProvider.installLua), [.string(ClipboardProvider.setMethod), .string(ClipboardProvider.getMethod)]])
             }
             _ = try await rpc.request("nvim_ui_attach", [
                 .int(Int64(options.columns)),
@@ -309,15 +309,7 @@ public final class NvimClient: @unchecked Sendable {
     /// Tells this client when the server exits, and reads what it is.
     /// A VimLeave notification is sent before the channel closes, so a close
     /// after it is a normal exit and not a crash.
-    static let attachLua = """
-        local chan = ...
-        local group = vim.api.nvim_create_augroup('neoplex.leave.' .. chan, {})
-        vim.api.nvim_create_autocmd('VimLeave', {
-          group = group,
-          callback = function() pcall(vim.rpcnotify, chan, 'neoplex.leaving', vim.v.exiting or 0) end,
-        })
-        return {vim.fn.getpid(), vim.uv.os_gethostname(), vim.v.servername}
-        """
+    static let attachLua = LuaScripts.source("attach")
 
     /// Ends this connection: stops an embedded child, or closes the socket
     /// (which leaves a socket server running).
@@ -415,11 +407,7 @@ public final class NvimClient: @unchecked Sendable {
         }
     }
 
-    static let openLua = """
-        for _, path in ipairs({...}) do
-          vim.cmd('drop ' .. vim.fn.fnameescape(path))
-        end
-        """
+    static let openLua = LuaScripts.source("open")
 
     /// Logs to stderr, except when nvim has gone away, which is reported elsewhere.
     private static func logFailure(_ what: String, _ error: RPCError) {

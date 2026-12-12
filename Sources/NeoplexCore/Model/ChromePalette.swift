@@ -1,5 +1,4 @@
 import Foundation
-import NeoplexCore
 
 /// The window's chrome colors, worked out from nvim's background and the
 /// window settings (M8). Numbers come from Rex, measured in

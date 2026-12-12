@@ -147,7 +147,8 @@ struct LoginEnvironmentTests {
         #expect(LoginEnvironment.parse(Array("PATH=/a\0".utf8)) == nil)
     }
 
-    @Test func readsTheRealLoginShell() {
+    // Only the Mac app reads the login shell; WSL and CI shells may not export HOME this way.
+    @Test(.enabled(if: isMac)) func readsTheRealLoginShell() {
         let env = LoginEnvironment.read(fallback: ["SHELL": ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"])
         #expect(env["PATH"] != nil)
         #expect(env["HOME"] != nil)
@@ -181,7 +182,8 @@ struct LoginEnvironmentTests {
     /// Launched from a terminal, an interactive shell sharing that terminal gets
     /// stopped by job control and only ends at the timeout. The shell must run
     /// in its own session, with no controlling terminal.
-    @Test func shellRunsInItsOwnSessionWithoutATerminal() throws {
+    // BSD ps prints "??" for no terminal; procps prints "?".
+    @Test(.enabled(if: isMac)) func shellRunsInItsOwnSessionWithoutATerminal() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("neoplex-shell-\(UUID())")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }

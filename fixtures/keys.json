@@ -1,0 +1,87 @@
+{
+  "about": "Key presses and what nvim should get, read by the Swift and C# KeyTranslator tests. 'expect' is the nvim_input keys, 'text' (left to the text input system) or 'app' (an app shortcut nvim never sees). Mac 'code' is a kVK_* key code, Windows 'vk' a VK_* virtual-key code; 'name' is only for reading.",
+  "escape": [
+    { "text": "a<b>\\|c", "expect": "a<lt>b>\\|c" },
+    { "text": "a<b", "expect": "a<lt>b" },
+    { "text": "é", "expect": "é" }
+  ],
+  "mac": [
+    { "name": "a", "code": 0, "chars": "a", "expect": "text", "note": "plain text goes to the input system" },
+    { "name": "a", "code": 0, "mods": ["shift"], "chars": "a", "shifted": "A", "expect": "text" },
+    { "name": "j", "code": 38, "mods": ["leftOption"], "chars": "j", "expect": "text", "note": "Option without Meta types special characters and dead keys" },
+
+    { "name": "w", "code": 13, "mods": ["control"], "chars": "w", "expect": "<C-w>" },
+    { "name": "a", "code": 0, "mods": ["control", "shift"], "chars": "a", "shifted": "A", "expect": "<C-S-a>" },
+    { "name": "2", "code": 19, "mods": ["control", "shift"], "chars": "2", "shifted": "@", "expect": "<C-@>", "note": "Shift already picked @, so it isn't sent again" },
+    { "name": "space", "code": 49, "mods": ["control"], "chars": " ", "expect": "<C-Space>" },
+    { "name": "backslash", "code": 42, "mods": ["control"], "chars": "\\", "expect": "<C-Bslash>" },
+
+    { "name": "w", "code": 13, "mods": ["control"], "chars": "ц", "shifted": "Ц", "ascii": "w", "asciiShifted": "W", "expect": "<C-w>", "note": "Russian: Control uses the ASCII layout" },
+    { "name": "q", "code": 12, "mods": ["control"], "chars": "a", "expect": "<C-a>", "note": "AZERTY types ASCII, so its own letter wins" },
+
+    { "name": "s", "code": 1, "mods": ["command"], "chars": "s", "expect": "<D-s>" },
+    { "name": "s", "code": 1, "mods": ["command", "shift"], "chars": "s", "shifted": "S", "expect": "<D-S-s>" },
+    { "name": "left", "code": 123, "mods": ["command"], "chars": "", "expect": "<D-Left>" },
+    { "name": "q", "code": 12, "mods": ["command"], "chars": "q", "expect": "app" },
+    { "name": "w", "code": 13, "mods": ["command"], "chars": "w", "expect": "app" },
+    { "name": ",", "code": 43, "mods": ["command"], "chars": ",", "expect": "app" },
+    { "name": "`", "code": 50, "mods": ["command"], "chars": "`", "expect": "app" },
+    { "name": "n", "code": 45, "mods": ["command"], "chars": "n", "expect": "app" },
+    { "name": "h", "code": 4, "mods": ["command"], "chars": "h", "expect": "app" },
+    { "name": "m", "code": 46, "mods": ["command"], "chars": "m", "expect": "app" },
+    { "name": "h", "code": 4, "mods": ["command", "leftOption"], "chars": "h", "expect": "app" },
+    { "name": "=", "code": 24, "mods": ["command"], "chars": "=", "shifted": "+", "expect": "app", "note": "text size" },
+    { "name": "=", "code": 24, "mods": ["command", "shift"], "chars": "=", "shifted": "+", "expect": "app" },
+    { "name": "-", "code": 27, "mods": ["command"], "chars": "-", "shifted": "_", "expect": "app" },
+    { "name": "0", "code": 29, "mods": ["command"], "chars": "0", "shifted": ")", "expect": "app" },
+    { "name": "o", "code": 31, "mods": ["command", "shift"], "chars": "o", "shifted": "O", "expect": "app", "note": "the server switcher" },
+    { "name": "o", "code": 31, "mods": ["command"], "chars": "o", "expect": "<D-o>" },
+    { "name": "w", "code": 13, "mods": ["command", "control"], "chars": "w", "expect": "<C-D-w>", "note": "with Control too, it's nvim's" },
+    { "name": "j", "code": 38, "mods": ["command", "rightOption"], "chars": "j", "expect": "<M-D-j>", "note": "Option never composes text with Command down" },
+
+    { "name": "j", "code": 38, "optionAsMeta": "left", "mods": ["leftOption"], "chars": "j", "expect": "<M-j>" },
+    { "name": "j", "code": 38, "optionAsMeta": "left", "mods": ["rightOption"], "chars": "j", "expect": "text" },
+    { "name": "j", "code": 38, "optionAsMeta": "left", "mods": ["leftOption", "shift"], "chars": "j", "shifted": "J", "expect": "<M-S-j>" },
+    { "name": ",", "code": 43, "optionAsMeta": "left", "mods": ["leftOption", "shift"], "chars": ",", "shifted": "<", "expect": "<M-lt>" },
+    { "name": "j", "code": 38, "optionAsMeta": "right", "mods": ["leftOption"], "chars": "j", "expect": "text" },
+    { "name": "j", "code": 38, "optionAsMeta": "right", "mods": ["rightOption"], "chars": "j", "expect": "<M-j>" },
+    { "name": "backslash", "code": 42, "optionAsMeta": "both", "mods": ["rightOption", "shift"], "chars": "\\", "shifted": "|", "expect": "<M-Bar>" },
+
+    { "name": "esc", "code": 53, "chars": "\u001b", "expect": "<Esc>" },
+    { "name": "return", "code": 36, "chars": "\r", "expect": "<CR>" },
+    { "name": "tab", "code": 48, "mods": ["shift"], "chars": "\t", "expect": "<S-Tab>" },
+    { "name": "left", "code": 123, "mods": ["control", "shift"], "chars": "", "expect": "<C-S-Left>" },
+    { "name": "left", "code": 123, "mods": ["leftOption"], "chars": "", "expect": "<M-Left>", "note": "Option on a named key is always Meta" },
+    { "name": "f5", "code": 96, "chars": "", "expect": "<F5>" }
+  ],
+  "windows": [
+    { "name": "return", "vk": 13, "expect": "<CR>" },
+    { "name": "esc", "vk": 27, "expect": "<Esc>" },
+    { "name": "backspace", "vk": 8, "expect": "<BS>" },
+    { "name": "tab", "vk": 9, "mods": ["shift"], "expect": "<S-Tab>" },
+    { "name": "left", "vk": 37, "mods": ["control"], "expect": "<C-Left>" },
+    { "name": "up", "vk": 38, "mods": ["control", "alt", "shift"], "expect": "<C-M-S-Up>" },
+    { "name": "f1", "vk": 112, "expect": "<F1>" },
+    { "name": "f24", "vk": 135, "expect": "<F24>" },
+    { "name": "delete", "vk": 46, "expect": "<Del>" },
+
+    { "name": "a", "vk": 65, "chars": "a", "shifted": "A", "expect": "text" },
+    { "name": "a", "vk": 65, "mods": ["shift"], "chars": "a", "shifted": "A", "expect": "text" },
+    { "name": "space", "vk": 32, "chars": " ", "shifted": " ", "expect": "text" },
+
+    { "name": "a", "vk": 65, "mods": ["control"], "chars": "a", "shifted": "A", "expect": "<C-a>" },
+    { "name": "a", "vk": 65, "mods": ["control", "shift"], "chars": "a", "shifted": "A", "expect": "<C-S-a>" },
+    { "name": "x", "vk": 88, "mods": ["alt"], "chars": "x", "shifted": "X", "expect": "<M-x>" },
+    { "name": "x", "vk": 88, "mods": ["alt", "shift"], "chars": "x", "shifted": "X", "expect": "<M-S-x>" },
+    { "name": "space", "vk": 32, "mods": ["control"], "chars": " ", "shifted": " ", "expect": "<C-Space>" },
+    { "name": "2", "vk": 50, "mods": ["control", "shift"], "chars": "2", "shifted": "@", "expect": "<C-@>" },
+    { "name": "backslash", "vk": 220, "mods": ["control"], "chars": "\\", "shifted": "|", "expect": "<C-Bslash>" },
+    { "name": ",", "vk": 188, "mods": ["alt", "shift"], "chars": ",", "shifted": "<", "expect": "<M-lt>" },
+
+    { "name": "c", "vk": 67, "mods": ["control"], "chars": "с", "shifted": "С", "expect": "<C-c>", "note": "Russian: Ctrl+С is the C key" },
+    { "name": "q", "vk": 81, "mods": ["control", "alt"], "chars": "q", "shifted": "Q", "altGr": true, "expect": "text", "note": "AltGr types a character" },
+
+    { "name": "f4", "vk": 115, "mods": ["alt"], "expect": "app" },
+    { "name": "e", "vk": 69, "mods": ["windows"], "chars": "e", "shifted": "E", "expect": "app" }
+  ]
+}

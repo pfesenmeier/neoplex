@@ -4,7 +4,7 @@ using Neoplex.Core.Replay;
 namespace Neoplex.Core.Tests;
 
 /// <summary>
-/// The Mac app's recordings in Tests/Fixtures, replayed into the C# model.
+/// The Mac app's recordings in fixtures/replay, replayed into the C# model.
 /// Each must give the same text as nvim's own screen (.screen) and a
 /// byte-identical .snapshot to the Swift model (docs/windows.md, Conformance).
 /// </summary>
@@ -44,7 +44,7 @@ internal static class TestPaths
     /// <summary>The repo root: the first parent of the test binary that holds Package.swift.</summary>
     public static string RepoRoot { get; } = FindRoot();
 
-    public static string Fixtures => Path.Combine(RepoRoot, "Tests", "Fixtures");
+    public static string Fixtures => Path.Combine(RepoRoot, "fixtures", "replay");
 
     private static string FindRoot()
     {

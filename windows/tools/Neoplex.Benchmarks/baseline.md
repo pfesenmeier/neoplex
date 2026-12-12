@@ -32,3 +32,34 @@ nvim 0.13.0, Toolchain=InProcessEmitToolchain
 - `DecodeSmallChunks` costs 39% more time and 14 MB more than `Decode`: the
   re-decoding of partial messages that step 1 removes.
 - Snapshots add about 6% time and 17 MB: what step 4 goes after.
+
+## After the pass (steps 1 to 6 and the cleanups)
+
+Same machine, same recording.
+
+| Method              | Mean      | StdDev  | Gen0    | Gen1   | Gen2   | Allocated |
+|-------------------- |----------:|--------:|--------:|-------:|-------:|----------:|
+| Decode              |  16.44 ms | 0.16 ms |  9515.6 |  140.6 |      - |  38.23 MB |
+| DecodeSmallChunks   |  17.12 ms | 0.14 ms |  9531.3 |   62.5 |      - |  38.10 MB |
+| RedrawDecode        |   7.91 ms | 0.07 ms |  2820.3 |      - |      - |  11.27 MB |
+| Replay              | 160.92 ms | 3.01 ms | 15750.0 | 5750.0 | 1000.0 |  81.02 MB |
+| ReplayWithSnapshots | 148.00 ms | 7.66 ms | 16666.7 | 5666.7 |  666.7 |  86.86 MB |
+| Encode              |  197.1 ns | 2.31 ns |  0.1414 |      - |      - |     592 B |
+| EncodeReused        |  149.0 ns | 2.05 ns |  0.0496 |      - |      - |     208 B |
+
+- `Decode`: 39% less time, 46% less allocated. `DecodeSmallChunks` now costs
+  about the same as `Decode`, since a partial message is no longer re-decoded.
+- `Replay`: 29% less time, 29% less allocated. Most of the time is still in
+  `UiModel.Apply`, which no step targeted.
+- Snapshots now add about 6 MB over `Replay` instead of 17 MB. Their time is
+  within noise: `ReplayWithSnapshots` came out faster than `Replay` in this
+  run, with a StdDev of 7.7 ms.
+- `EncodeReused` (added in step 6) is how `RpcConnection` sends now. Its
+  208 B is the `MsgPackValue` tree of the message. `Encode` still returns a
+  new array and is kept for comparison with the baseline.
+- `RedrawDecode`: 17% less time, but its allocations barely moved (11.73 to
+  11.27 MB). Step 3 only removed allocations on failure, which this
+  recording doesn't have. The time gain is likely the shared small values
+  from step 2.
+- The renderer (step 5) has no benchmark. Its numbers are in that commit's
+  message.

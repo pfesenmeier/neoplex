@@ -1,6 +1,11 @@
 # Plan: performance pass on the Windows C# code
 
-Status: **plan.** It comes from a read-through of `windows/src`, not from profiling.
+Status (2026-12-12): **done.** Steps 0 to 6 and the small cleanups are in, one commit
+each, and step 5 and the `Win32` cleanup were checked by hand on Windows. Before and
+after numbers are in [baseline.md](../windows/tools/Neoplex.Benchmarks/baseline.md).
+`Replay` went from 228 ms and 114 MB to 161 ms and 81 MB.
+
+It came from a read-through of `windows/src`, not from profiling.
 Step 0 adds the measurements; every later step has to show up in them or be dropped.
 
 ## Goal

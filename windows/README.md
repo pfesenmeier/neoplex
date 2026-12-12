@@ -21,12 +21,16 @@ The first slice of W1 and W2:
   all underline styles, strikethrough, cursor shapes); keys go to nvim
   (Ctrl and Alt chords, Alt as Meta, AltGr as text, dead keys and the
   emoji panel through `CharacterReceived`); mouse clicks, drags and the
-  wheel; resizing; focus; the title from nvim.
+  wheel; resizing; focus; the title from nvim. Fonts from `guifont`
+  (family, `hN`, `b`, `i`, later entries as fallbacks for characters the
+  first lacks; unknown names are reported in `:messages`) and `linespace`.
+  The newer ConPTY from `Microsoft.Windows.Console.ConPTY` is copied to
+  `conpty\` next to the exe and put first on nvim's `PATH`, so
+  `:terminal` uses it (`ConPtyTests` checks this).
 - **neoplex-replay**: prints the snapshot a recording ends with, or with
   `--sent`, what the UI sent to nvim.
 
-Not yet: `guifont` (it uses Cascadia Mono, so Nerd Font icons show as
-boxes), IME, the clipboard, `:restart`/`:connect`/`:detach`, sockets and
+Not yet: font lookup by full name (`guifont=JetBrains_Mono_Bold`), IME, the clipboard, `:restart`/`:connect`/`:detach`, sockets and
 named pipes, WSL, the Direct3D renderer, the Notepad-style chrome. See
 the roadmap in docs/windows.md.
 

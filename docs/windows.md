@@ -729,10 +729,15 @@ redrawing on flush. Finding nvim: `PATH`, then winget, Scoop and
 Chocolatey locations; `--nvim` and `NEOPLEX_NVIM` override. The
 bundled ConPTY on nvim's `PATH`, with the checks from
 [ConPTY for `:terminal`](#conpty-for-terminal). *Exit:* a file looks the
-same as nvim in Windows Terminal, cell for cell, at 100% and 150%; the
-nvim log says `Loaded new ConPTY from conpty.dll`, and a `:terminal`
-running a TUI (e.g. `htop` over ssh, or `lazygit`) draws without
-garbling.
+same as nvim in Windows Terminal, cell for cell, at 100% and 150%; a
+pty job runs the bundled `OpenConsole.exe` (release nvim builds don't
+write the `Loaded new ConPTY` line to `NVIM_LOG_FILE`, so `ConPtyTests`
+looks for the process instead), and a `:terminal` running a TUI (e.g.
+`htop` over ssh, or `lazygit`) draws without garbling.
+
+Status (2026-12-12): ConPTY and `guifont` done. Still to check by eye:
+the Windows Terminal comparison at both scales, and a TUI in
+`:terminal`.
 
 **W3. Keyboard, IME, clipboard (L).** Starts with the IME spike. Key
 table from `fixtures/keys.json` plus the Windows cases; Alt as Meta;
@@ -909,7 +914,7 @@ work there as in the grid.
 | WQ11 | One repo or two? | W0 | One repo (layout above). |
 | WQ12 | Does the Windows app track the Mac app's versions? | W13d | Same protocol version for `neoplex.nvim` and the chrome protocol; independent app versions. |
 | WQ13 | Show Notepad's menu bar row by default? | W8 | Yes, as Notepad does, with a View option to hide it. The server switcher and gear move into the title bar when it is hidden. |
-| WQ14 | How does native nvim get a newer ConPTY? | W2 | Bundle `Microsoft.Windows.Console.ConPTY`'s files in the MSIX and prepend their directory to nvim's `PATH`; install next to `nvim.exe` only on request. Confirm the `PATH` route works before relying on it. |
+| WQ14 | How does native nvim get a newer ConPTY? | W2 | Bundle `Microsoft.Windows.Console.ConPTY`'s files in the MSIX and prepend their directory to nvim's `PATH`; install next to `nvim.exe` only on request. **Checked 2026-12-12:** the `PATH` route works with an unpackaged build. `conpty.dll` looks for `OpenConsole.exe` in an architecture folder beside it (`x64\`, `arm64\`), as the package lays it out. Still to check from inside an MSIX install (W13d). |
 | WQ15 | SSH: own Ssh host, and should Neoplex take over `:connect ssh://` on `nvim.exe`? | after W5 | Yes to an Ssh host run by Neoplex with the shared relay (WSL stays on the `wsl.exe` relay by default). Don't intercept `:connect ssh://` at first; the switcher and `--server ssh://…` use the Ssh host. Revisit if nvim adds Win32-OpenSSH support. |
 | WQ16 | Markdown view: keys to nvim, or Notepad-style editing? | W16 | Keys to nvim by default (vim works on formatted text); Notepad-style editing as a per-view option for people who don't want modal editing there. |
 | WQ17 | Browser as an nvim window, or a pane outside nvim's layout? | W15 | An nvim window with a `neoplex://browser/N` buffer: tabs stay tabpages, and layout, `:q` and sessions come for free. A docked pane outside the layout only if splits prove awkward. |

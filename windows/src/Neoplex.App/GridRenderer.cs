@@ -17,8 +17,11 @@ public readonly record struct CellMetrics(float CellWidth, float CellHeight, flo
 /// cell at a time so wide and fallback glyphs stay on their cells.
 /// </summary>
 /// <remarks>
-/// Not yet: guifont, linespace, box drawing, ligatures, glyph caching, pixel
-/// snapping beyond rects (W6, W7).
+/// Fonts come from guifont: the first installed family sets the cell size,
+/// later ones are tried in order for characters it lacks, then DirectWrite's
+/// own fallback. Names are matched as family names only. Not yet: lookup
+/// by full name, box drawing, ligatures, glyph caching, pixel snapping
+/// beyond rects (W6, W7).
 /// </remarks>
 public sealed class GridRenderer
 {
@@ -26,48 +29,97 @@ public sealed class GridRenderer
     public const float Padding = 4;
 
     /// <summary>
-    /// The first of these that is installed. DirectWrite takes one family
-    /// name; a CSS-style list silently falls back to a proportional font.
-    /// guifont replaces this in W6.
+    /// The font when guifont is empty: the first of these that is installed.
+    /// DirectWrite takes one family name; a CSS-style list silently falls
+    /// back to a proportional font.
     /// </summary>
-    public static readonly string[] PreferredFamilies = ["Cascadia Mono", "Consolas", "Courier New"];
+    public static readonly string[] DefaultFamilies = ["Cascadia Mono", "Consolas", "Courier New"];
 
-    public string FontFamily { get; set; } = PickFamily();
-
-    private static string PickFamily()
-    {
-        var installed = new HashSet<string>(CanvasTextFormat.GetSystemFontFamilies(), StringComparer.OrdinalIgnoreCase);
-        return PreferredFamilies.FirstOrDefault(installed.Contains) ?? "Consolas";
-    }
-    /// <summary>In DIPs: 11pt.</summary>
-    public float FontSize { get; set; } = 11f * 96 / 72;
+    /// <summary>The size when guifont gives none, in points, as hN counts them.</summary>
+    public const double DefaultSize = 11;
 
     public CellMetrics Metrics { get; private set; } = new(8, 16, 12, 14, 1);
 
-    private readonly CanvasTextFormat[] _formats = new CanvasTextFormat[4];
+    /// <summary>The families in use, the cell font first.</summary>
+    public IReadOnlyList<string> Families => _families;
 
-    /// <summary>Measures the font and builds the four text formats.</summary>
-    public void UpdateMetrics(CanvasDevice device)
+    /// <summary>The guifont and linespace these fonts were built from.</summary>
+    public (GuiFont Font, int Linespace) Source { get; private set; } = (GuiFont.Default, 0);
+
+    private List<string> _families = [];
+    private List<CanvasFontFace?> _faces = [];
+    /// <summary>Per family, the four styles: regular, bold, italic, bold italic.</summary>
+    private List<CanvasTextFormat[]> _formats = [];
+    /// <summary>Which family draws a character, by code point; -1 for DirectWrite's fallback.</summary>
+    private readonly Dictionary<int, int> _fallback = [];
+    /// <summary>How far text sits below the top of its cell: half of linespace.</summary>
+    private float _textTop;
+
+    /// <summary>
+    /// Builds the fonts from guifont and linespace and measures the cell.
+    /// Returns the guifont names that matched no installed family.
+    /// </summary>
+    public IReadOnlyList<string> Apply(CanvasDevice device, GuiFont guifont, int linespace)
     {
-        for (int i = 0; i < 4; i++)
+        Source = (guifont, linespace);
+        var installed = new HashSet<string>(CanvasTextFormat.GetSystemFontFamilies(), StringComparer.OrdinalIgnoreCase);
+        var defaultFamily = DefaultFamilies.FirstOrDefault(installed.Contains) ?? "Consolas";
+        var missing = new List<string>();
+        var entries = new List<GuiFont.Entry>();
+        foreach (var e in guifont.Entries)
         {
-            _formats[i] = new CanvasTextFormat
-            {
-                FontFamily = FontFamily,
-                FontSize = FontSize,
-                FontWeight = (i & 1) != 0 ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.Normal,
-                FontStyle = (i & 2) != 0 ? Windows.UI.Text.FontStyle.Italic : Windows.UI.Text.FontStyle.Normal,
-                WordWrapping = CanvasWordWrapping.NoWrap,
-                Options = CanvasDrawTextOptions.EnableColorFont,
-            };
+            // nvim's own default guifont on Windows ends in the generic "monospace".
+            if (e.Name.Equals("monospace", StringComparison.OrdinalIgnoreCase)) entries.Add(e with { Name = defaultFamily });
+            else if (installed.Contains(e.Name)) entries.Add(e);
+            else missing.Add(e.Name);
         }
+        if (entries.Count == 0) entries.Add(new GuiFont.Entry(defaultFamily));
+
+        // One size for every family, so fallback glyphs line up with the cell.
+        float size = (float)((guifont.Size ?? DefaultSize) * 96 / 72);
+        var systemFonts = CanvasFontSet.GetSystemFontSet();
+        _families = entries.Select(e => e.Name).ToList();
+        _formats = entries.Select(e => Enumerable.Range(0, 4).Select(i => new CanvasTextFormat
+        {
+            FontFamily = e.Name,
+            FontSize = size,
+            FontWeight = (i & 1) != 0 || e.Bold ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.Normal,
+            FontStyle = (i & 2) != 0 || e.Italic ? Windows.UI.Text.FontStyle.Italic : Windows.UI.Text.FontStyle.Normal,
+            WordWrapping = CanvasWordWrapping.NoWrap,
+            Options = CanvasDrawTextOptions.EnableColorFont,
+        }).ToArray()).ToList();
+        _faces = entries.Select(e =>
+        {
+            using var matches = systemFonts.GetMatchingFonts(e.Name, Microsoft.UI.Text.FontWeights.Normal,
+                Windows.UI.Text.FontStretch.Normal, Windows.UI.Text.FontStyle.Normal);
+            return matches.Fonts.Count > 0 ? matches.Fonts[0] : null;
+        }).ToList();
+        _fallback.Clear();
+
         // The advance of a long run, so rounding in one glyph doesn't add up across a row.
         const int n = 100;
-        using var layout = new CanvasTextLayout(device, new string('M', n), _formats[0], 100000, 1000);
+        using var layout = new CanvasTextLayout(device, new string('M', n), _formats[0][0], 100000, 1000);
         var line = layout.LineMetrics[0];
         float width = (float)layout.LayoutBounds.Width / n;
-        float height = MathF.Ceiling(line.Height);
-        Metrics = new CellMetrics(width, height, line.Baseline, MathF.Min(height - 1, line.Baseline + 2), 1);
+        // linespace is extra room split above and below the text, as on the Mac.
+        float height = MathF.Max(1, MathF.Ceiling(line.Height) + linespace);
+        _textTop = MathF.Floor(linespace / 2f);
+        float baseline = line.Baseline + _textTop;
+        Metrics = new CellMetrics(width, height, baseline, MathF.Min(height - 1, baseline + 2), 1);
+        return missing;
+    }
+
+    /// <summary>The format to draw a cell's text in: the first family that has its first character.</summary>
+    private CanvasTextFormat FormatFor(string text, int style)
+    {
+        if (_formats.Count == 1 || text.Length == 0) return _formats[0][style];
+        int cp = char.ConvertToUtf32(text, 0);
+        if (!_fallback.TryGetValue(cp, out int index))
+        {
+            index = _faces.FindIndex(f => f?.HasCharacter((uint)cp) == true);
+            _fallback[cp] = index;
+        }
+        return _formats[Math.Max(0, index)][style];
     }
 
     public static Color ToColor(uint rgb) => Color.FromArgb(255, (byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb);
@@ -120,20 +172,20 @@ public sealed class GridRenderer
                 int start = c, hl = row[c].HlId;
                 var attrs = model.Attributes(hl);
                 var colors = Resolve(model, attrs);
-                var format = _formats[(attrs.Bold ? 1 : 0) | (attrs.Italic ? 2 : 0)];
+                int style = (attrs.Bold ? 1 : 0) | (attrs.Italic ? 2 : 0);
 
                 if (IsPlainAscii(row[c].Text))
                 {
                     while (c < row.Length && row[c].HlId == hl && IsPlainAscii(row[c].Text)) c++;
                     var text = string.Concat(row.AsSpan(start, c - start).ToArray().Select(x => x.Text));
-                    if (!string.IsNullOrWhiteSpace(text)) ds.DrawText(text, X(start), y, colors.Fg, format);
+                    if (!string.IsNullOrWhiteSpace(text)) ds.DrawText(text, X(start), y + _textTop, colors.Fg, _formats[0][style]);
                 }
                 else
                 {
                     c++;
                     // A wide character's right half is "", drawn as part of the left.
                     while (c < row.Length && row[c].Text.Length == 0) c++;
-                    if (row[start].Text.Length > 0) ds.DrawText(row[start].Text, X(start), y, colors.Fg, format);
+                    if (row[start].Text.Length > 0) ds.DrawText(row[start].Text, X(start), y + _textTop, colors.Fg, FormatFor(row[start].Text, style));
                 }
                 DrawDecorations(ds, attrs, colors, X(start), X(c), y);
             }
@@ -225,7 +277,7 @@ public sealed class GridRenderer
             default:
                 ds.FillRectangle(x0, y, x1 - x0, m.CellHeight, cursorColor);
                 if (cell.Text.Length > 0 && cell.Text != " ")
-                    ds.DrawText(cell.Text, x0, y, textColor, _formats[(cellAttrs.Bold ? 1 : 0) | (cellAttrs.Italic ? 2 : 0)]);
+                    ds.DrawText(cell.Text, x0, y + _textTop, textColor, FormatFor(cell.Text, (cellAttrs.Bold ? 1 : 0) | (cellAttrs.Italic ? 2 : 0)));
                 break;
         }
     }

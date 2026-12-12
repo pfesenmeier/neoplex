@@ -19,4 +19,7 @@
     <ProjectReference Include="..\..\src\Neoplex.Core\Neoplex.Core.csproj" />
   </ItemGroup>
 
+  <!-- For the test that nvim picks up the bundled ConPTY. -->
+  <Import Project="..\..\ConPty.targets" />
+
 </Project>

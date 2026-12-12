@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Input;
 using Neoplex.Core.Input;
 using Neoplex.Core.Model;
+using Neoplex.Core.MsgPack;
 using Neoplex.Core.Nvim;
 using Windows.Graphics;
 
@@ -54,7 +55,7 @@ public sealed partial class MainWindow : Window
 
     private async void Start()
     {
-        _renderer.UpdateMetrics(CanvasDevice.GetSharedDevice());
+        _renderer.Apply(CanvasDevice.GetSharedDevice(), GuiFont.Default, 0);
         Canvas.Focus(FocusState.Programmatic);
 
         var nvim = NvimLocator.Find(_args.Nvim);
@@ -65,10 +66,17 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        // The bundled ConPTY goes first on nvim's PATH, so :terminal gets it. A conpty.dll
+        // next to nvim.exe still wins, which is how a user picks their own.
+        var conpty = Path.Combine(AppContext.BaseDirectory, "conpty");
+        string[] pathPrefix = File.Exists(Path.Combine(conpty, "conpty.dll")) ? [conpty] : [];
+        if (pathPrefix.Length == 0) Log.Write("no bundled ConPTY in " + conpty + "; :terminal uses the system one");
+
         var (cols, rows) = GridSize();
         var client = new NvimClient(new NvimClient.Options
         {
             Executable = nvim,
+            PathPrefix = pathPrefix,
             Files = _args.Files,
             Columns = cols,
             Rows = rows,
@@ -108,10 +116,31 @@ public sealed partial class MainWindow : Window
     private void Show(UiModel snapshot)
     {
         _snapshot = snapshot;
+        ApplyFonts(snapshot);
         Title = string.IsNullOrEmpty(snapshot.Title) ? "Neoplex" : snapshot.Title;
         Root.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(GridRenderer.ToColor(snapshot.DefaultColors.Background));
         Canvas.ClearColor = GridRenderer.ToColor(snapshot.DefaultColors.Background);
         Canvas.Invalidate();
+    }
+
+    /// <summary>
+    /// Rebuilds the fonts when nvim's guifont or linespace changed, then asks
+    /// nvim for the grid size the new cell fits. Names that match no installed
+    /// font are reported in nvim, not swapped silently.
+    /// </summary>
+    private void ApplyFonts(UiModel snapshot)
+    {
+        var wanted = (snapshot.GuiFont, snapshot.Linespace);
+        if (wanted == _renderer.Source) return;
+        var missing = _renderer.Apply(CanvasDevice.GetSharedDevice(), wanted.GuiFont, wanted.Linespace);
+        Log.Write($"fonts: {string.Join(", ", _renderer.Families)} at {wanted.GuiFont.Size ?? GridRenderer.DefaultSize}pt, linespace {wanted.Linespace}");
+        if (missing.Count > 0 && _client is { } client)
+        {
+            var message = $"Neoplex: no installed font named {string.Join(", ", missing)} (guifont)";
+            Log.Write(message);
+            client.Rpc.Fire("nvim_echo", MsgPackValue.Array(MsgPackValue.Array(message, "WarningMsg")), true, MsgPackValue.EmptyMap);
+        }
+        SendSize();
     }
 
     private void ShowStatus(string message)

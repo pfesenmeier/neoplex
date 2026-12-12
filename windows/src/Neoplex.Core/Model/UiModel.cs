@@ -37,6 +37,12 @@ public sealed class UiModel
     /// <summary>UI options from <c>option_set</c> (guifont, linespace, …).</summary>
     public IReadOnlyDictionary<string, MsgPackValue> Options => _options;
 
+    /// <summary><c>guifont</c> as nvim last set it. Empty until nvim sends it.</summary>
+    public GuiFont GuiFont => GuiFont.Parse(_options.GetValueOrDefault("guifont")?.StringValue ?? "");
+
+    /// <summary><c>linespace</c>: extra points between rows. 0 until nvim sends it.</summary>
+    public int Linespace => _options.GetValueOrDefault("linespace")?.IntValue ?? 0;
+
     public DefaultColors DefaultColors { get; private set; } = DefaultColors.Initial;
     public CursorPosition Cursor { get; private set; } = new(1, 0, 0);
     public bool CursorStyleEnabled { get; private set; }

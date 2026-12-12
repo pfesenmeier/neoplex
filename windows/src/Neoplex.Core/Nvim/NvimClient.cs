@@ -52,6 +52,11 @@ public sealed class NvimClient : IDisposable
         public bool AllowOlderNvim { get; init; }
         /// <summary>Records every byte, in the Mac app's format.</summary>
         public string? RecordPath { get; init; }
+        /// <summary>
+        /// Directories put in front of nvim's PATH. The app passes its bundled ConPTY here,
+        /// so :terminal uses it without touching the nvim install (docs/windows.md, ConPTY).
+        /// </summary>
+        public IReadOnlyList<string> PathPrefix { get; init; } = [];
     }
 
     public sealed class StartException(string message, Exception? inner = null) : Exception(message, inner);
@@ -96,6 +101,8 @@ public sealed class NvimClient : IDisposable
             psi.ArgumentList.Add("--");
             foreach (var f in options.Files) psi.ArgumentList.Add(f);
         }
+        if (options.PathPrefix.Count > 0)
+            psi.Environment["PATH"] = string.Join(Path.PathSeparator, [.. options.PathPrefix, Environment.GetEnvironmentVariable("PATH") ?? ""]);
         _process = new Process { StartInfo = psi, EnableRaisingEvents = true };
         _process.ErrorDataReceived += (_, e) => { if (e.Data is { } line) Stderr?.Invoke(line); };
     }

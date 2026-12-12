@@ -32,4 +32,6 @@
     <ProjectReference Include="..\Neoplex.Core\Neoplex.Core.csproj" />
   </ItemGroup>
 
+  <Import Project="..\..\ConPty.targets" />
+
 </Project>

@@ -1,0 +1,28 @@
+<Project>
+  <!--
+    The newer ConPTY from the Windows Terminal project, for nvim's :terminal
+    (docs/windows.md, ConPTY for :terminal). Copied into conpty\ next to the
+    exe, never the exe's own folder, so putting it on nvim's PATH exposes
+    nothing else. conpty.dll looks for OpenConsole.exe in an architecture
+    folder beside it; an x64 build also ships the ARM64 one, as the package
+    does, for x64 emulation on ARM64.
+  -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Windows.Console.ConPTY" Version="1.25.261109001"
+                      ExcludeAssets="all" GeneratePathProperty="true" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <NeoplexConPtyArch Condition="'$(Platform)' == 'ARM64'">arm64</NeoplexConPtyArch>
+    <NeoplexConPtyArch Condition="'$(NeoplexConPtyArch)' == ''">x64</NeoplexConPtyArch>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="$(PkgMicrosoft_Windows_Console_ConPTY)\runtimes\win-$(NeoplexConPtyArch)\native\conpty.dll"
+          Link="conpty\conpty.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Visible="false" />
+    <None Include="$(PkgMicrosoft_Windows_Console_ConPTY)\build\native\runtimes\arm64\OpenConsole.exe"
+          Link="conpty\arm64\OpenConsole.exe" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Visible="false" />
+    <None Condition="'$(NeoplexConPtyArch)' == 'x64'" Include="$(PkgMicrosoft_Windows_Console_ConPTY)\build\native\runtimes\x64\OpenConsole.exe"
+          Link="conpty\x64\OpenConsole.exe" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Visible="false" />
+  </ItemGroup>
+</Project>

@@ -10,7 +10,11 @@ public sealed class MsgPackWriter
     private readonly ArrayBufferWriter<byte> _out = new();
 
     public ReadOnlySpan<byte> WrittenSpan => _out.WrittenSpan;
+    public int Capacity => _out.Capacity;
     public byte[] ToArray() => _out.WrittenSpan.ToArray();
+
+    /// <summary>Empties the writer but keeps its buffer, so it can be reused for the next message.</summary>
+    public void Reset() => _out.ResetWrittenCount();
 
     public static byte[] Encode(MsgPackValue value)
     {
@@ -33,10 +37,11 @@ public sealed class MsgPackWriter
                 _out.Advance(8);
                 break;
             case MsgPackKind.String:
-                var utf8 = Encoding.UTF8.GetBytes(value.StringValue!);
-                if (utf8.Length < 32) Byte((byte)(0xA0 | utf8.Length));
-                else LengthHeader(utf8.Length, 0xD9, 0xDA, 0xDB);
-                Bytes(utf8);
+                var str = value.StringValue!;
+                int n = Encoding.UTF8.GetByteCount(str);
+                if (n < 32) Byte((byte)(0xA0 | n));
+                else LengthHeader(n, 0xD9, 0xDA, 0xDB);
+                _out.Advance(Encoding.UTF8.GetBytes(str, _out.GetSpan(n)));
                 break;
             case MsgPackKind.Binary:
                 var bin = value.BinaryValue!;

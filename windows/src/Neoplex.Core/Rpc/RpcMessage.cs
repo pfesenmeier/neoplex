@@ -44,6 +44,9 @@ public abstract record RpcMessage
     };
 
     public byte[] Encode() => MsgPackWriter.Encode(ToMsgPack());
+
+    /// <summary>Appends the encoded message to a writer, without making a byte array.</summary>
+    public void EncodeTo(MsgPackWriter writer) => writer.Write(ToMsgPack());
 }
 
 public abstract class RpcException(string message) : Exception(message)

@@ -17,7 +17,13 @@ public sealed class RpcConnection : IDisposable
     private readonly Stream _input;
     private readonly Stream _output;
     private readonly RecordingWriter? _recorder;
-    private readonly object _writeLock = new();
+    private readonly Lock _writeLock = new();
+
+    /// <summary>Reused for every outgoing message. Only touched under the write lock.</summary>
+    private MsgPackWriter _writer = new();
+
+    /// <summary>A writer that grew past this for one large message is replaced, so it doesn't keep the memory.</summary>
+    private const int MaxKeptWriterCapacity = 1024 * 1024;
     private readonly ConcurrentDictionary<uint, TaskCompletionSource<MsgPackValue>> _pending = new();
     private int _nextId;
     private int _closed;
@@ -78,14 +84,18 @@ public sealed class RpcConnection : IDisposable
 
     private void Send(RpcMessage message)
     {
-        var bytes = message.Encode();
+        var value = message.ToMsgPack();
         try
         {
             lock (_writeLock)
             {
+                _writer.Reset();
+                _writer.Write(value);
+                var bytes = _writer.WrittenSpan;
                 _recorder?.Record(Recording.Direction.ToNvim, bytes);
                 _output.Write(bytes);
                 _output.Flush();
+                if (_writer.Capacity > MaxKeptWriterCapacity) _writer = new MsgPackWriter();
             }
         }
         catch (Exception e) when (e is IOException or ObjectDisposedException)
@@ -106,7 +116,7 @@ public sealed class RpcConnection : IDisposable
                 int n = _input.Read(buffer, 0, buffer.Length);
                 if (n <= 0) break;
                 var chunk = buffer.AsSpan(0, n);
-                _recorder?.Record(Recording.Direction.FromNvim, chunk.ToArray());
+                _recorder?.Record(Recording.Direction.FromNvim, chunk);
                 decoder.Append(chunk);
                 while (true)
                 {

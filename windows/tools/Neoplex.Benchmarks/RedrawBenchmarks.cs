@@ -18,6 +18,7 @@ public class RedrawBenchmarks
     private byte[] _fromNvim = [];
     private List<IReadOnlyList<MsgPackValue>> _redrawParams = [];
     private readonly RpcMessage _input = new RpcMessage.Request(42, "nvim_input", [MsgPackValue.String("<C-d>")]);
+    private readonly MsgPackWriter _writer = new();
 
     [GlobalSetup]
     public void Setup()
@@ -81,4 +82,13 @@ public class RedrawBenchmarks
 
     [Benchmark]
     public byte[] Encode() => _input.Encode();
+
+    /// <summary>As RpcConnection sends: into one writer that is reused.</summary>
+    [Benchmark]
+    public int EncodeReused()
+    {
+        _writer.Reset();
+        _input.EncodeTo(_writer);
+        return _writer.WrittenSpan.Length;
+    }
 }

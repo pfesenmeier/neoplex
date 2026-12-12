@@ -33,13 +33,21 @@ public static class Recording
 
     public sealed class ReadException(string message) : Exception(message);
 
+    /// <summary>The size of an entry's header: direction, timestamp and length.</summary>
+    public const int HeaderLength = 13;
+
+    public static void WriteHeader(Span<byte> header, Direction direction, ulong timestamp, int length)
+    {
+        header[0] = (byte)direction;
+        BinaryPrimitives.WriteUInt64BigEndian(header[1..], timestamp);
+        BinaryPrimitives.WriteUInt32BigEndian(header[9..], (uint)length);
+    }
+
     public static byte[] Encode(Entry entry)
     {
-        var out_ = new byte[13 + entry.Bytes.Length];
-        out_[0] = (byte)entry.Direction;
-        BinaryPrimitives.WriteUInt64BigEndian(out_.AsSpan(1), entry.Timestamp);
-        BinaryPrimitives.WriteUInt32BigEndian(out_.AsSpan(9), (uint)entry.Bytes.Length);
-        entry.Bytes.CopyTo(out_, 13);
+        var out_ = new byte[HeaderLength + entry.Bytes.Length];
+        WriteHeader(out_, entry.Direction, entry.Timestamp, entry.Bytes.Length);
+        entry.Bytes.CopyTo(out_, HeaderLength);
         return out_;
     }
 
@@ -92,7 +100,7 @@ public static class Recording
 public sealed class RecordingWriter : IDisposable
 {
     private readonly FileStream _file;
-    private readonly object _lock = new();
+    private readonly Lock _lock = new();
     private readonly long _start = Stopwatch.GetTimestamp();
 
     public RecordingWriter(string path)
@@ -101,13 +109,20 @@ public sealed class RecordingWriter : IDisposable
         _file.Write(Recording.Magic);
     }
 
-    public void Record(Recording.Direction direction, byte[] bytes)
+    public void Record(Recording.Direction direction, ReadOnlySpan<byte> bytes)
     {
         var ns = (ulong)(Stopwatch.GetElapsedTime(_start).Ticks * 100);
-        var encoded = Recording.Encode(new Recording.Entry(direction, ns, bytes));
+        Span<byte> header = stackalloc byte[Recording.HeaderLength];
+        Recording.WriteHeader(header, direction, ns, bytes.Length);
         lock (_lock)
         {
-            try { _file.Write(encoded); _file.Flush(); } catch (ObjectDisposedException) { }
+            try
+            {
+                _file.Write(header);
+                _file.Write(bytes);
+                _file.Flush();
+            }
+            catch (ObjectDisposedException) { }
         }
     }
 

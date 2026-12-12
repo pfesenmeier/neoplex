@@ -190,6 +190,27 @@ public class MsgPackTests
     }
 
     [Fact]
+    public void AReusedWriterWritesTheSameBytesAsAFreshOne()
+    {
+        // Strings whose UTF-8 length is right at the fixstr and str8 limits, with
+        // multi-byte characters so the byte count differs from the char count.
+        V[] values =
+        [
+            new string('é', 15) + "x", new string('é', 16), new string('€', 85), new string('€', 86),
+            "", "héllo", V.Array("nvim_input", V.Array("<C-d>")), V.Map(("ключ", "值")),
+        ];
+        var writer = new MsgPackWriter();
+        writer.Write(new string('z', 5000)); // leave a larger message behind in the buffer
+        foreach (var value in values)
+        {
+            writer.Reset();
+            writer.Write(value);
+            Assert.Equal(Hex(MsgPackWriter.Encode(value)), Hex(writer.WrittenSpan.ToArray()));
+            Assert.Equal(value, MsgPackReader.Decode(writer.ToArray()));
+        }
+    }
+
+    [Fact]
     public void NvimHandles()
     {
         var handle = new NvimHandle(NvimHandleKind.Window, 1000);

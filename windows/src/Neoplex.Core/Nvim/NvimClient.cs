@@ -209,6 +209,17 @@ public sealed class NvimClient : IDisposable
 
     public void Command(string command) => Rpc.Fire("nvim_command", command);
 
+    /// <summary>
+    /// Opens files with :drop, which switches to a window already showing the
+    /// file, or else edits it in the current window (split when that window
+    /// has unsaved changes). The same Lua as the Mac app.
+    /// </summary>
+    public void Open(IReadOnlyList<string> paths)
+    {
+        if (paths.Count == 0) return;
+        Rpc.Fire("nvim_exec_lua", LuaScripts.Open, MsgPackValue.Array(paths.Select(p => (MsgPackValue)p)));
+    }
+
     /// <summary>Closes nvim's stdin, which ends an embedded nvim; kills it if it lingers.</summary>
     public void Terminate()
     {

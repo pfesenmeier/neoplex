@@ -18,10 +18,13 @@ The first slice of W1 and W2:
   (`ReplayFixtureTests`).
 - **Neoplex.App** (WinUI 3, unpackaged): one window on one embedded nvim.
   Draws grid 1 with Win2D on each flush (colors, bold, italic, reverse,
-  all underline styles, strikethrough, cursor shapes); keys go to nvim
+  all underline styles, strikethrough, cursor shapes with blink and the
+  busy state), snapped to device pixels at fractional scales and
+  re-measured when the window moves to another monitor; keys go to nvim
   (Ctrl and Alt chords, Alt as Meta, AltGr as text, dead keys and the
   emoji panel through `CharacterReceived`); mouse clicks, drags and the
-  wheel; resizing; focus; the title from nvim. Fonts from `guifont`
+  wheel; resizing (throttled to one request per 50ms); focus; the title
+  from nvim; files dropped on the window open with `:drop`. Fonts from `guifont`
   (family, `hN`, `b`, `i`, later entries as fallbacks for characters the
   first lacks; unknown names are reported in `:messages`) and `linespace`.
   The newer ConPTY from `Microsoft.Windows.Console.ConPTY` is copied to

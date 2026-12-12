@@ -7,6 +7,8 @@ using Neoplex.Core.Input;
 using Neoplex.Core.Model;
 using Neoplex.Core.MsgPack;
 using Neoplex.Core.Nvim;
+using Microsoft.UI.Dispatching;
+using Windows.ApplicationModel.DataTransfer;
 using Windows.Graphics;
 
 namespace Neoplex.App;
@@ -41,9 +43,25 @@ public sealed partial class MainWindow : Window
         var scale = Win32.GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(this)) / 96.0;
         AppWindow.Resize(new SizeInt32((int)(1000 * scale), (int)(680 * scale)));
 
+        _blinkTimer = DispatcherQueue.CreateTimer();
+        _blinkTimer.IsRepeating = false;
+        _blinkTimer.Tick += (_, _) => BlinkTick();
+        _resizeTimer = DispatcherQueue.CreateTimer();
+        _resizeTimer.IsRepeating = false;
+        _resizeTimer.Interval = ResizeInterval;
+        _resizeTimer.Tick += (_, _) => SendSize();
+
         Canvas.Draw += OnDraw;
-        Canvas.SizeChanged += (_, _) => SendSize();
-        Canvas.Loaded += (_, _) => Start();
+        Canvas.SizeChanged += (_, _) => OnCanvasSizeChanged();
+        Canvas.Loaded += (_, _) =>
+        {
+            Canvas.XamlRoot.Changed += (_, _) => OnScaleChanged();
+            Start();
+        };
+        Root.AllowDrop = true;
+        Canvas.AllowDrop = true;
+        Root.DragOver += OnDragOver;
+        Root.Drop += OnDrop;
         Input.PreviewKeyDown += OnKeyDown;
         Input.TextChanged += (_, _) => { if (!_composing) SendTypedText(); };
         Input.TextCompositionStarted += (_, _) => SetComposing(true);
@@ -70,6 +88,8 @@ public sealed partial class MainWindow : Window
         };
         Closed += (_, _) =>
         {
+            _blinkTimer.Stop();
+            _resizeTimer.Stop();
             _client?.Terminate();
             _renderer.Dispose();
         };
@@ -79,7 +99,7 @@ public sealed partial class MainWindow : Window
 
     private async void Start()
     {
-        _renderer.Apply(CanvasDevice.GetSharedDevice(), GuiFont.Default, 0);
+        _renderer.Apply(CanvasDevice.GetSharedDevice(), GuiFont.Default, 0, Scale);
         StyleInput();
         Input.Focus(FocusState.Programmatic);
 
@@ -136,6 +156,11 @@ public sealed partial class MainWindow : Window
             Log.Write($"attached to nvim {version} at {nvim}");
             _attached = true;
             SendSize();
+            if (_pendingOpen.Count > 0)
+            {
+                client.Open(_pendingOpen);
+                _pendingOpen.Clear();
+            }
         }
         catch (NvimClient.StartException e)
         {
@@ -145,7 +170,11 @@ public sealed partial class MainWindow : Window
 
     private void Show(UiModel snapshot)
     {
+        var old = _snapshot;
         _snapshot = snapshot;
+        // The blink starts over when the cursor moves or changes style, so it is
+        // always visible right after typing.
+        if (old is null || old.Cursor != snapshot.Cursor || old.CursorStyle != snapshot.CursorStyle) RestartBlink();
         ApplyFonts(snapshot);
         Title = string.IsNullOrEmpty(snapshot.Title) ? "Neoplex" : snapshot.Title;
         Root.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(GridRenderer.ToColor(snapshot.DefaultColors.Background));
@@ -163,8 +192,8 @@ public sealed partial class MainWindow : Window
     {
         var wanted = (snapshot.GuiFont, snapshot.Linespace);
         if (wanted == _renderer.Source) return;
-        var missing = _renderer.Apply(CanvasDevice.GetSharedDevice(), wanted.GuiFont, wanted.Linespace);
-        Log.Write($"fonts: {string.Join(", ", _renderer.Families)} at {wanted.GuiFont.Size ?? GridRenderer.DefaultSize}pt, linespace {wanted.Linespace}");
+        var missing = _renderer.Apply(CanvasDevice.GetSharedDevice(), wanted.GuiFont, wanted.Linespace, Scale);
+        Log.Write($"fonts: {string.Join(", ", _renderer.Families)} at {wanted.GuiFont.Size ?? GridRenderer.DefaultSize}pt, linespace {wanted.Linespace}, scale {Scale}");
         if (missing.Count > 0 && _client is { } client)
         {
             var message = $"Neoplex: no installed font named {string.Join(", ", missing)} (guifont)";
@@ -196,12 +225,51 @@ public sealed partial class MainWindow : Window
         var size = GridSize();
         if (size == _requestedSize) return;
         _requestedSize = size;
+        _lastResize = Environment.TickCount64;
         _client.TryResize(size.Cols, size.Rows);
+    }
+
+    // MARK: Resizing and scale
+
+    /// <summary>How often a live resize asks nvim for a new grid size, as on the Mac.</summary>
+    private static readonly TimeSpan ResizeInterval = TimeSpan.FromMilliseconds(50);
+    private readonly DispatcherQueueTimer _resizeTimer;
+    private long _lastResize;
+
+    /// <summary>
+    /// Asks nvim for the new size at most every 50ms during a live resize,
+    /// and once more when it stops. Until nvim's grid_resize arrives the old
+    /// grid is drawn anchored top-left, with nvim's background around it.
+    /// </summary>
+    private void OnCanvasSizeChanged()
+    {
+        if (Environment.TickCount64 - _lastResize >= ResizeInterval.TotalMilliseconds) SendSize();
+        _resizeTimer.Stop();
+        _resizeTimer.Start();
+    }
+
+    /// <summary>Device pixels per DIP of the monitor the window is on.</summary>
+    private float Scale => (float)(Canvas.XamlRoot?.RasterizationScale ?? 1.0);
+
+    /// <summary>
+    /// The window moved to a monitor with another scale: snap the cell to the
+    /// new pixel grid, which may change how many cells fit.
+    /// </summary>
+    private void OnScaleChanged()
+    {
+        if (Scale == _renderer.Scale) return;
+        var (font, linespace) = _renderer.Source;
+        _renderer.Apply(CanvasDevice.GetSharedDevice(), font, linespace, Scale);
+        Log.Write($"scale {Scale}: cell {_renderer.Metrics.CellWidth}x{_renderer.Metrics.CellHeight}");
+        StyleInput();
+        if (_snapshot is { } snapshot) PlaceInput(snapshot);
+        SendSize();
+        Canvas.Invalidate();
     }
 
     private void OnDraw(CanvasControl sender, CanvasDrawEventArgs args)
     {
-        if (_snapshot is { } snapshot) _renderer.Draw(args.DrawingSession, snapshot, _focused);
+        if (_snapshot is { } snapshot) _renderer.Draw(args.DrawingSession, snapshot, _focused, _cursorOn);
     }
 
     private void OnActivated(object sender, WindowActivatedEventArgs args)
@@ -209,7 +277,76 @@ public sealed partial class MainWindow : Window
         _focused = args.WindowActivationState != WindowActivationState.Deactivated;
         if (_attached) _client?.SetFocus(_focused);
         if (_focused) Input.Focus(FocusState.Programmatic);
+        RestartBlink();
         Canvas.Invalidate();
+    }
+
+    // MARK: Cursor blink
+
+    private readonly DispatcherQueueTimer _blinkTimer;
+    /// <summary>False while a blinking cursor is in its off phase.</summary>
+    private bool _cursorOn = true;
+
+    /// <summary>Shows the cursor and starts its blink over. Only the focused window blinks.</summary>
+    private void RestartBlink()
+    {
+        _blinkTimer.Stop();
+        if (!_cursorOn)
+        {
+            _cursorOn = true;
+            Canvas.Invalidate();
+        }
+        if (!_focused || _snapshot?.CursorStyle.Blink is not { } blink) return;
+        _blinkTimer.Interval = TimeSpan.FromMilliseconds(blink.Wait);
+        _blinkTimer.Start();
+    }
+
+    private void BlinkTick()
+    {
+        if (!_focused || _snapshot?.CursorStyle.Blink is not { } blink)
+        {
+            RestartBlink();
+            return;
+        }
+        _cursorOn = !_cursorOn;
+        Canvas.Invalidate();
+        _blinkTimer.Interval = TimeSpan.FromMilliseconds(_cursorOn ? blink.On : blink.Off);
+        _blinkTimer.Start();
+    }
+
+    // MARK: Drag and drop
+
+    /// <summary>Files dropped before nvim attached. Opened once it has.</summary>
+    private readonly List<string> _pendingOpen = [];
+
+    private void OnDragOver(object sender, DragEventArgs e)
+    {
+        if (!e.DataView.Contains(StandardDataFormats.StorageItems)) return;
+        e.AcceptedOperation = DataPackageOperation.Copy;
+        e.DragUIOverride.Caption = "Open";
+    }
+
+    /// <summary>Dropped files and folders are opened with :drop, like files from the command line.</summary>
+    private async void OnDrop(object sender, DragEventArgs e)
+    {
+        if (!e.DataView.Contains(StandardDataFormats.StorageItems)) return;
+        var deferral = e.GetDeferral();
+        List<string> paths;
+        try
+        {
+            var items = await e.DataView.GetStorageItemsAsync();
+            // Items with no path (from a phone or a zip's virtual folder) can't be opened by nvim.
+            paths = items.Select(i => i.Path).Where(p => !string.IsNullOrEmpty(p)).ToList();
+        }
+        finally
+        {
+            deferral.Complete();
+        }
+        if (paths.Count == 0) return;
+        Log.Write($"dropped {paths.Count} item(s)");
+        Activate();
+        if (_attached && !_exited && _client is { } client) client.Open(paths);
+        else _pendingOpen.AddRange(paths);
     }
 
     // MARK: Keyboard

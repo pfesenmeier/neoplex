@@ -1,4 +1,5 @@
 using Neoplex.Core.Model;
+using Neoplex.Core.MsgPack;
 using Neoplex.Core.Nvim;
 
 namespace Neoplex.Core.Tests;
@@ -49,5 +50,45 @@ public class NvimIntegrationTests
         var finished = await Task.WhenAny(closed.Task, Task.Delay(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken));
         Assert.Same(closed.Task, finished);
         Assert.Equal(0, await closed.Task);
+    }
+
+    /// <summary>Dropped files are edited with :drop, even with awkward names.</summary>
+    [Fact]
+    public async Task OpenEditsTheFiles()
+    {
+        var nvim = NvimLocator.Find();
+        Assert.SkipWhen(nvim is null, "no nvim on PATH");
+
+        var dir = Path.Combine(Path.GetTempPath(), "neoplex-open-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var first = Path.Combine(dir, "a b%#.txt");
+            var second = Path.Combine(dir, "second.txt");
+            File.WriteAllText(first, "one");
+            File.WriteAllText(second, "two");
+
+            using var client = new NvimClient(new NvimClient.Options
+            {
+                Executable = nvim,
+                ExtraArguments = ["--clean", "-n"],
+                AllowOlderNvim = true,
+            });
+            await client.StartAsync();
+            client.Open([first, second]);
+            // Requests are answered in order, so this runs after the open.
+            var names = await client.Rpc.RequestAsync("nvim_exec_lua",
+                "return vim.tbl_map(function(b) return vim.api.nvim_buf_get_name(b) end, vim.tbl_filter(function(b) return vim.bo[b].buflisted and vim.api.nvim_buf_get_name(b) ~= '' end, vim.api.nvim_list_bufs()))",
+                MsgPackValue.EmptyArray);
+            var opened = names.ArrayValue!.Select(v => Path.GetFullPath(v.StringValue!)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            Assert.Equal(new HashSet<string>([first, second], StringComparer.OrdinalIgnoreCase), opened);
+            var current = await client.Rpc.RequestAsync("nvim_exec_lua", "return vim.fn.getline(1)", MsgPackValue.EmptyArray);
+            Assert.Equal("two", current.StringValue);
+            client.Terminate();
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); } catch (IOException) { }
+        }
     }
 }

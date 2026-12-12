@@ -772,6 +772,28 @@ stale pixels, monitor moves between scales, open files from the command
 line and drag and drop. *Exit:* the M4 exit test, plus dragging a window
 between a 100% and a 150% monitor.
 
+Status (2026-12-12): first pass in, not yet tried by hand.
+- Cursor: shapes were in from W2. Now it blinks with guicursor's
+  timings, only in the focused window, starting over whenever it moves
+  or changes style; nothing is drawn between `busy_start` and
+  `busy_stop`.
+- Resize: `nvim_ui_try_resize` at most every 50ms during a live resize
+  and once more when it stops, as on the Mac. The old grid stays
+  anchored top-left on nvim's background until `grid_resize` arrives.
+- DPI: the cell height, baseline, line thickness and every column and
+  row edge are snapped to whole device pixels at the window's
+  `RasterizationScale`; the cell width stays the font's advance so text
+  runs still match their cells. Moving to a monitor with another scale
+  re-measures the cell and sends a new grid size if the count changed.
+- Files: command-line files go to nvim as arguments, as before. Dropped
+  files and folders are opened with `NvimClient.Open`, the Mac's
+  `open.lua` (`:drop`); drops before nvim attaches are queued.
+  Opening files in an already-running Neoplex waits for single
+  instance (W13b).
+- Still to do: the exit test by hand, including the fast ten-second
+  corner drag, a drag between a 100% and a 150% monitor, and drag and
+  drop from Explorer.
+
 **W4b. Restart, connect, detach (M).** Named-pipe and TCP transports,
 the host-qualified address model, `NvimSession` ported with its M4b
 rules (retry the new socket, `nvim_chan_set`, keep the old frame until

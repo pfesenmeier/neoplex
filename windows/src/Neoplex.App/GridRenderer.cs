@@ -46,6 +46,9 @@ public sealed class GridRenderer : IDisposable
     /// <summary>The guifont and linespace these fonts were built from.</summary>
     public (GuiFont Font, int Linespace) Source { get; private set; } = (GuiFont.Default, 0);
 
+    /// <summary>Device pixels per DIP the metrics were snapped for: 1.25 at 125%.</summary>
+    public float Scale { get; private set; } = 1;
+
     private List<string> _families = [];
     private List<CanvasFontFace?> _faces = [];
     /// <summary>Per family, the four styles: regular, bold, italic, bold italic.</summary>
@@ -66,12 +69,15 @@ public sealed class GridRenderer : IDisposable
     }
 
     /// <summary>
-    /// Builds the fonts from guifont and linespace and measures the cell.
-    /// Returns the guifont names that matched no installed family.
+    /// Builds the fonts from guifont and linespace and measures the cell,
+    /// with its height and baseline snapped to whole device pixels at
+    /// <paramref name="scale"/>. Returns the guifont names that matched no
+    /// installed family.
     /// </summary>
-    public IReadOnlyList<string> Apply(CanvasDevice device, GuiFont guifont, int linespace)
+    public IReadOnlyList<string> Apply(CanvasDevice device, GuiFont guifont, int linespace, float scale)
     {
         Source = (guifont, linespace);
+        Scale = scale;
         var installed = new HashSet<string>(CanvasTextFormat.GetSystemFontFamilies(), StringComparer.OrdinalIgnoreCase);
         var defaultFamily = DefaultFamilies.FirstOrDefault(installed.Contains) ?? "Consolas";
         var missing = new List<string>();
@@ -112,10 +118,14 @@ public sealed class GridRenderer : IDisposable
         var line = layout.LineMetrics[0];
         float width = (float)layout.LayoutBounds.Width / n;
         // linespace is extra room split above and below the text, as on the Mac.
-        float height = MathF.Max(1, MathF.Ceiling(line.Height) + linespace);
-        _textTop = MathF.Floor(linespace / 2f);
-        float baseline = line.Baseline + _textTop;
-        Metrics = new CellMetrics(width, height, baseline, MathF.Min(height - 1, baseline + 2), 1);
+        // Rows start on whole device pixels, so the height is snapped. The width
+        // stays the font's advance so text runs match their cells; each column
+        // edge is snapped instead (X).
+        float height = MathF.Max(1 / scale, Snap(MathF.Ceiling(line.Height * scale) / scale + linespace));
+        _textTop = Snap(MathF.Floor(linespace / 2f));
+        float baseline = Snap(line.Baseline + _textTop);
+        float thickness = MathF.Max(1, MathF.Round(scale)) / scale;
+        Metrics = new CellMetrics(width, height, baseline, MathF.Min(height - thickness, Snap(baseline + 2)), thickness);
         return missing;
     }
 
@@ -171,10 +181,17 @@ public sealed class GridRenderer : IDisposable
 
     private static bool IsPlainAscii(string text) => text.Length == 1 && text[0] is >= ' ' and <= '~';
 
-    /// <summary>Left edge of a column, snapped to the pixel grid so neighbouring fills don't leave seams.</summary>
-    private float X(int col) => Padding + MathF.Round(col * Metrics.CellWidth);
+    /// <summary>A length in DIPs, rounded to whole device pixels.</summary>
+    private float Snap(float dips) => MathF.Round(dips * Scale) / Scale;
 
-    public void Draw(CanvasDrawingSession ds, UiModel model, bool focused)
+    /// <summary>Left edge of a column, snapped to device pixels so neighbouring fills don't leave seams.</summary>
+    private float X(int col) => Snap(Padding + col * Metrics.CellWidth);
+
+    /// <summary>Top edge of a row. The height is whole device pixels, so only the padding needs snapping.</summary>
+    private float Y(int row) => Snap(Padding) + row * Metrics.CellHeight;
+
+    /// <param name="cursorOn">False during a blink's off phase.</param>
+    public void Draw(CanvasDrawingSession ds, UiModel model, bool focused, bool cursorOn)
     {
         ds.Clear(ToColor(model.DefaultColors.Background));
         if (!model.Grids.TryGetValue(1, out var grid)) return;
@@ -185,7 +202,7 @@ public sealed class GridRenderer : IDisposable
         for (int r = 0; r < grid.Height; r++)
         {
             var row = grid.Rows[r];
-            float y = Padding + r * m.CellHeight;
+            float y = Y(r);
 
             // Backgrounds, in runs of one highlight.
             for (int c = 0; c < row.Length;)
@@ -220,7 +237,8 @@ public sealed class GridRenderer : IDisposable
             }
         }
 
-        DrawCursor(ds, model, grid, focused);
+        // No cursor while nvim is busy, as in the TUI. An unfocused window shows a hollow box that doesn't blink.
+        if (!model.Busy && (cursorOn || !focused)) DrawCursor(ds, model, grid, focused);
     }
 
     private void DrawDecorations(CanvasDrawingSession ds, HighlightAttributes a, Colors colors, float x0, float x1, float y)
@@ -240,8 +258,8 @@ public sealed class GridRenderer : IDisposable
                 ds.DrawLine(x0, uy, x1, uy, color, m.Thickness);
                 break;
             case UnderlineStyle.Underdouble:
-                ds.DrawLine(x0, uy - 1.5f, x1, uy - 1.5f, color, m.Thickness);
-                ds.DrawLine(x0, uy + 0.5f, x1, uy + 0.5f, color, m.Thickness);
+                ds.DrawLine(x0, uy - 2 * m.Thickness, x1, uy - 2 * m.Thickness, color, m.Thickness);
+                ds.DrawLine(x0, uy, x1, uy, color, m.Thickness);
                 break;
             case UnderlineStyle.Underdotted:
             case UnderlineStyle.Underdashed:
@@ -286,20 +304,21 @@ public sealed class GridRenderer : IDisposable
         }
 
         int width = cursor.Col + 1 < grid.Width && grid[cursor.Row, cursor.Col + 1].Text.Length == 0 ? 2 : 1;
-        float x0 = X(cursor.Col), x1 = X(cursor.Col + width), y = Padding + cursor.Row * m.CellHeight;
+        float x0 = X(cursor.Col), x1 = X(cursor.Col + width), y = Y(cursor.Row);
 
         if (!focused)
         {
-            ds.DrawRectangle(x0 + 0.5f, y + 0.5f, x1 - x0 - 1, m.CellHeight - 1, cursorColor, 1);
+            float t = m.Thickness;
+            ds.DrawRectangle(x0 + t / 2, y + t / 2, x1 - x0 - t, m.CellHeight - t, cursorColor, t);
             return;
         }
         switch (style.Shape)
         {
             case CursorShape.Vertical:
-                ds.FillRectangle(x0, y, MathF.Max(1, MathF.Round(m.CellWidth * style.CellPercentage / 100f)), m.CellHeight, cursorColor);
+                ds.FillRectangle(x0, y, MathF.Max(m.Thickness, Snap(m.CellWidth * style.CellPercentage / 100f)), m.CellHeight, cursorColor);
                 break;
             case CursorShape.Horizontal:
-                float h = MathF.Max(1, MathF.Round(m.CellHeight * style.CellPercentage / 100f));
+                float h = MathF.Max(m.Thickness, Snap(m.CellHeight * style.CellPercentage / 100f));
                 ds.FillRectangle(x0, y + m.CellHeight - h, x1 - x0, h, cursorColor);
                 break;
             default:

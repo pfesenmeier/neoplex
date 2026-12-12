@@ -170,6 +170,26 @@ public class MsgPackTests
     }
 
     [Fact]
+    public void CachedValuesDecodeAndCompareLikeFreshOnes()
+    {
+        // A grid_line cell ["a", 12], an empty cell, a negative fixint, a non-printable
+        // one-byte string and numbers just outside the cached range.
+        V[] values = [V.Array("a", 12), V.Array("", 0), -32, -33, 255, 256, V.UInt(255), V.UInt(256), "\u007f", "~", " "];
+        foreach (var value in values)
+        {
+            var bytes = MsgPackWriter.Encode(value);
+            var first = MsgPackReader.Decode(bytes);
+            var second = MsgPackReader.Decode(bytes);
+            Assert.Equal(value, first);
+            Assert.Equal(first, second);
+            Assert.Equal(value.ToString(), first.ToString());
+        }
+        Assert.Equal(MsgPackKind.Int, V.Int(5).Kind);
+        Assert.Equal(MsgPackKind.UInt, V.UInt(5).Kind);
+        Assert.Equal("a", MsgPackReader.Decode([0xA1, (byte)'a']).StringValue);
+    }
+
+    [Fact]
     public void NvimHandles()
     {
         var handle = new NvimHandle(NvimHandleKind.Window, 1000);

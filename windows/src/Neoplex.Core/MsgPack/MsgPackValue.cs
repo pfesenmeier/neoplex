@@ -34,9 +34,37 @@ public sealed class MsgPackValue : IEquatable<MsgPackValue>
     public static readonly MsgPackValue EmptyArray = new(MsgPackKind.Array, 0, System.Array.Empty<MsgPackValue>());
     public static readonly MsgPackValue EmptyMap = new(MsgPackKind.Map, 0, System.Array.Empty<KeyValuePair<MsgPackValue, MsgPackValue>>());
 
+    // Shared instances for the values redraw is mostly made of: small numbers (highlight
+    // ids, repeat counts, rows) and one-character cells. Safe to share because values are
+    // immutable and equality never depends on identity.
+    private const int SmallIntMin = -32;
+    private const int SmallIntMax = 255;
+    private static readonly MsgPackValue[] SmallInts = BuildSmallInts(MsgPackKind.Int, SmallIntMin);
+    private static readonly MsgPackValue[] SmallUInts = BuildSmallInts(MsgPackKind.UInt, 0);
+    private static readonly MsgPackValue[] AsciiChars = BuildAsciiChars();
+    internal static readonly MsgPackValue EmptyString = new(MsgPackKind.String, 0, "");
+
+    private static MsgPackValue[] BuildSmallInts(MsgPackKind kind, int min)
+    {
+        var table = new MsgPackValue[SmallIntMax - min + 1];
+        for (int i = 0; i < table.Length; i++) table[i] = new(kind, unchecked((ulong)(long)(i + min)));
+        return table;
+    }
+
+    private static MsgPackValue[] BuildAsciiChars()
+    {
+        var table = new MsgPackValue[0x7F - 0x20];
+        for (int i = 0; i < table.Length; i++) table[i] = new(MsgPackKind.String, 0, ((char)(i + 0x20)).ToString());
+        return table;
+    }
+
+    /// <summary>The shared one-character string for a printable ASCII byte (0x20 to 0x7E).</summary>
+    internal static MsgPackValue AsciiChar(byte c) => AsciiChars[c - 0x20];
+
     public static MsgPackValue Bool(bool b) => b ? True : False;
-    public static MsgPackValue Int(long i) => new(MsgPackKind.Int, unchecked((ulong)i));
-    public static MsgPackValue UInt(ulong u) => new(MsgPackKind.UInt, u);
+    public static MsgPackValue Int(long i) =>
+        i is >= SmallIntMin and <= SmallIntMax ? SmallInts[i - SmallIntMin] : new(MsgPackKind.Int, unchecked((ulong)i));
+    public static MsgPackValue UInt(ulong u) => u <= SmallIntMax ? SmallUInts[u] : new(MsgPackKind.UInt, u);
     public static MsgPackValue Float(double d) => new(MsgPackKind.Float, unchecked((ulong)BitConverter.DoubleToInt64Bits(d)));
     public static MsgPackValue String(string s) => new(MsgPackKind.String, 0, s);
     public static MsgPackValue Binary(byte[] b) => new(MsgPackKind.Binary, 0, b);

@@ -209,7 +209,7 @@ public struct MsgPackReader
             case <= 0x7F: return MsgPackValue.UInt(marker);
             case <= 0x8F: return ReadMap(marker & 0x0F, depth);
             case <= 0x9F: return ReadArray(marker & 0x0F, depth);
-            case <= 0xBF: return MsgPackValue.String(ReadString(marker & 0x1F));
+            case <= 0xBF: return ReadFixString(marker & 0x1F);
             case 0xC0: return MsgPackValue.Nil;
             case 0xC1: throw new MsgPackDecodeException(MsgPackDecodeError.InvalidMarker, "invalid marker 0xC1");
             case 0xC2: return MsgPackValue.False;
@@ -268,6 +268,23 @@ public struct MsgPackReader
             pairs[i] = new(key, value);
         }
         return MsgPackValue.Map(pairs);
+    }
+
+    /// <summary>A fixstr. Empty and one-character ASCII strings come from a shared table.</summary>
+    private MsgPackValue ReadFixString(int count)
+    {
+        if (count == 0) return MsgPackValue.EmptyString;
+        if (count == 1)
+        {
+            RequireAvailable(1);
+            byte c = _bytes[Offset];
+            if (c is >= 0x20 and <= 0x7E)
+            {
+                Offset++;
+                return MsgPackValue.AsciiChar(c);
+            }
+        }
+        return MsgPackValue.String(ReadString(count));
     }
 
     private string ReadString(int count)

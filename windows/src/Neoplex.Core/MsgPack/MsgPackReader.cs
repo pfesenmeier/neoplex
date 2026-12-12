@@ -27,26 +27,21 @@ public sealed class MsgPackDecodeException(MsgPackDecodeError error, string? mes
 /// claims more bytes than remain fails with Truncated before anything is
 /// reserved.
 /// </remarks>
-public struct MsgPackReader
+public ref struct MsgPackReader
 {
     /// <summary>nvim's messages nest about six levels deep; this keeps hostile input off the stack.</summary>
     public const int MaxDepth = 128;
 
-    private readonly byte[] _bytes;
-    private readonly int _end;
+    private readonly ReadOnlySpan<byte> _bytes;
+    /// <summary>Bytes read so far, from the start of the span.</summary>
     public int Offset { get; private set; }
 
-    public MsgPackReader(byte[] bytes, int offset = 0, int? end = null)
-    {
-        _bytes = bytes;
-        Offset = offset;
-        _end = end ?? bytes.Length;
-    }
+    public MsgPackReader(ReadOnlySpan<byte> bytes) => _bytes = bytes;
 
-    public readonly bool IsAtEnd => Offset >= _end;
+    public readonly bool IsAtEnd => Offset >= _bytes.Length;
 
     /// <summary>Decodes a single value from a complete buffer.</summary>
-    public static MsgPackValue Decode(byte[] bytes) => new MsgPackReader(bytes).Next();
+    public static MsgPackValue Decode(ReadOnlySpan<byte> bytes) => new MsgPackReader(bytes).Next();
 
     /// <summary>Decodes the next value. On error the offset is left where it was.</summary>
     public MsgPackValue Next()
@@ -290,7 +285,7 @@ public struct MsgPackReader
     private string ReadString(int count)
     {
         RequireAvailable(count);
-        var s = Encoding.UTF8.GetString(_bytes, Offset, count);
+        var s = Encoding.UTF8.GetString(_bytes.Slice(Offset, count));
         Offset += count;
         return s;
     }
@@ -304,7 +299,7 @@ public struct MsgPackReader
     private byte[] ReadBytes(int count)
     {
         RequireAvailable(count);
-        var result = _bytes.AsSpan(Offset, count).ToArray();
+        var result = _bytes.Slice(Offset, count).ToArray();
         Offset += count;
         return result;
     }
@@ -318,7 +313,7 @@ public struct MsgPackReader
     private ushort ReadUInt16()
     {
         RequireAvailable(2);
-        var v = BinaryPrimitives.ReadUInt16BigEndian(_bytes.AsSpan(Offset));
+        var v = BinaryPrimitives.ReadUInt16BigEndian(_bytes[Offset..]);
         Offset += 2;
         return v;
     }
@@ -326,7 +321,7 @@ public struct MsgPackReader
     private uint ReadUInt32()
     {
         RequireAvailable(4);
-        var v = BinaryPrimitives.ReadUInt32BigEndian(_bytes.AsSpan(Offset));
+        var v = BinaryPrimitives.ReadUInt32BigEndian(_bytes[Offset..]);
         Offset += 4;
         return v;
     }
@@ -342,14 +337,14 @@ public struct MsgPackReader
     private ulong ReadUInt64()
     {
         RequireAvailable(8);
-        var v = BinaryPrimitives.ReadUInt64BigEndian(_bytes.AsSpan(Offset));
+        var v = BinaryPrimitives.ReadUInt64BigEndian(_bytes[Offset..]);
         Offset += 8;
         return v;
     }
 
     private readonly void RequireAvailable(long count)
     {
-        if (count < 0 || count > _end - Offset) throw new MsgPackDecodeException(MsgPackDecodeError.Truncated);
+        if (count < 0 || count > _bytes.Length - Offset) throw new MsgPackDecodeException(MsgPackDecodeError.Truncated);
     }
 }
 
@@ -409,7 +404,7 @@ public sealed class MsgPackStreamDecoder
         if (!MsgPackReader.Skip(_buffer.AsSpan(_start, _end - _start), ref _skip, _skipLeft)) return null;
         _skipping = false;
         int length = _skip.Offset;
-        var value = new MsgPackReader(_buffer, _start, _start + length).Next();
+        var value = new MsgPackReader(_buffer.AsSpan(_start, length)).Next();
         _start += length;
         if (_start == _end) _start = _end = 0;
         return value;

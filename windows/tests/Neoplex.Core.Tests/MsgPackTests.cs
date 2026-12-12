@@ -53,8 +53,11 @@ public class MsgPackTests
     public void TruncatedInputThrowsAndLeavesTheOffset()
     {
         var reader = new MsgPackReader(Convert.FromHexString("92 01".Replace(" ", "")));
-        var e = Assert.Throws<MsgPackDecodeException>(() => reader.Next());
-        Assert.Equal(MsgPackDecodeError.Truncated, e.Error);
+        // A ref struct can't go into the lambda Assert.Throws takes.
+        MsgPackDecodeError? error = null;
+        try { reader.Next(); }
+        catch (MsgPackDecodeException e) { error = e.Error; }
+        Assert.Equal(MsgPackDecodeError.Truncated, error);
         Assert.Equal(0, reader.Offset);
     }
 

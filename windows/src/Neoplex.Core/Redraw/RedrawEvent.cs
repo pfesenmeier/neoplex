@@ -141,7 +141,7 @@ public closed record RedrawEvent
     /// </summary>
     public static List<RedrawEvent> Decode(IReadOnlyList<MsgPackValue> redrawParams)
     {
-        var events = new List<RedrawEvent>(redrawParams.Count);
+        List<RedrawEvent> events = [with(capacity: redrawParams.Count)];
         foreach (var batch in redrawParams)
         {
             if (!batch.TryGetArray(out var items) || items.Length == 0 || items[0].StringValue is not string name) continue;

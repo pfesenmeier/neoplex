@@ -121,7 +121,7 @@ public sealed class Grid
     /// Applies one <c>grid_line</c> call. A cell without an hl id reuses the id
     /// of the cell before it in the same call. Cells past the right edge are dropped.
     /// </summary>
-    internal void SetLine(int row, int colStart, IReadOnlyList<GridLineCell> cells)
+    internal void SetLine(int row, int colStart, ReadOnlySpan<GridLineCell> cells)
     {
         if (row < 0 || row >= Height) return;
         var line = Writable(row);
@@ -130,12 +130,13 @@ public sealed class Grid
         foreach (var cell in cells)
         {
             if (cell.HlId is int id) hlId = id;
-            var value = new Cell(cell.Text, hlId);
-            for (int i = 0; i < Math.Max(cell.RepeatCount, 0); i++)
-            {
-                if (col < 0 || col >= line.Length) return;
-                line[col++] = value;
-            }
+            int count = Math.Max(cell.RepeatCount, 0);
+            if (count == 0) continue;
+            if (col < 0 || col >= line.Length) return;
+            int fit = Math.Min(count, line.Length - col);
+            line.AsSpan(col, fit).Fill(new Cell(cell.Text, hlId));
+            col += fit;
+            if (fit < count) return;
         }
     }
 

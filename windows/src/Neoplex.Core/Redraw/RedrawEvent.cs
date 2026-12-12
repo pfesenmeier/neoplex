@@ -126,7 +126,7 @@ public abstract record RedrawEvent
     public sealed record GridClear(int Grid) : RedrawEvent;
     public sealed record GridDestroy(int Grid) : RedrawEvent;
     public sealed record GridCursorGoto(int Grid, int Row, int Col) : RedrawEvent;
-    public sealed record GridLine(int Grid, int Row, int ColStart, IReadOnlyList<GridLineCell> Cells, bool Wrap) : RedrawEvent;
+    public sealed record GridLine(int Grid, int Row, int ColStart, GridLineCell[] Cells, bool Wrap) : RedrawEvent;
     public sealed record GridScroll(int Grid, int Top, int Bottom, int Left, int Right, int Rows) : RedrawEvent;
 
     public sealed record Unknown(string Name, IReadOnlyList<MsgPackValue> Args) : RedrawEvent;
@@ -144,17 +144,21 @@ public abstract record RedrawEvent
         var events = new List<RedrawEvent>(redrawParams.Count);
         foreach (var batch in redrawParams)
         {
-            if (batch.ArrayValue is not { Count: > 0 } items || items[0].StringValue is not string name) continue;
-            for (int i = 1; i < items.Count; i++)
-                events.Add(Decode(name, items[i].ArrayValue ?? []));
+            if (!batch.TryGetArray(out var items) || items.Length == 0 || items[0].StringValue is not string name) continue;
+            for (int i = 1; i < items.Length; i++)
+                events.Add(DecodeCall(name, items[i].ArrayItems ?? []));
         }
         return events;
     }
 
     /// <summary>Decodes one call of one event.</summary>
-    public static RedrawEvent Decode(string name, IReadOnlyList<MsgPackValue> a)
+    public static RedrawEvent Decode(string name, IReadOnlyList<MsgPackValue> args) =>
+        DecodeCall(name, args as MsgPackValue[] ?? [.. args]);
+
+    // Takes the array itself so every index below is a plain array access.
+    private static RedrawEvent DecodeCall(string name, MsgPackValue[] a)
     {
-        MsgPackValue? At(int i) => i < a.Count ? a[i] : null;
+        MsgPackValue? At(int i) => i < a.Length ? a[i] : null;
         int? Int(int i) => At(i)?.IntValue;
         string? Str(int i) => At(i)?.StringValue;
         Malformed Bad() => new(name, a);
@@ -207,14 +211,16 @@ public abstract record RedrawEvent
                     return Bad();
                 return new GridScroll(sg, top, bot, left, right, rows);
             case "grid_line":
-                if (Int(0) is not int lg || Int(1) is not int lrow || Int(2) is not int lcol || At(3)?.ArrayValue is not { } raw)
+                if (Int(0) is not int lg || Int(1) is not int lrow || Int(2) is not int lcol
+                    || At(3) is not { } rawValue || !rawValue.TryGetArray(out var raw))
                     return Bad();
-                var cells = new GridLineCell[raw.Count];
-                for (int i = 0; i < raw.Count; i++)
+                var cells = new GridLineCell[raw.Length];
+                for (int i = 0; i < raw.Length; i++)
                 {
-                    if (raw[i].ArrayValue is not { Count: > 0 } parts || parts[0].StringValue is not string text) return Bad();
-                    int? hl = parts.Count > 1 ? parts[1].IntValue : null;
-                    int repeat = parts.Count > 2 ? parts[2].IntValue ?? 1 : 1;
+                    if (!raw[i].TryGetArray(out var parts) || parts.Length == 0 || parts[0].StringValue is not string text)
+                        return Bad();
+                    int? hl = parts.Length > 1 ? parts[1].IntValue : null;
+                    int repeat = parts.Length > 2 ? parts[2].IntValue ?? 1 : 1;
                     cells[i] = new GridLineCell(text, hl, repeat);
                 }
                 // The wrap flag was added in nvim 0.10.

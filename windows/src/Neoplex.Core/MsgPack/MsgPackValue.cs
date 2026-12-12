@@ -130,6 +130,24 @@ public sealed class MsgPackValue : IEquatable<MsgPackValue>
 
     public IReadOnlyList<MsgPackValue>? ArrayValue => Kind == MsgPackKind.Array ? (MsgPackValue[])_ref! : null;
 
+    /// <summary>
+    /// The items of an array as a span, for the decoders on the redraw path. A span
+    /// indexes the array directly instead of going through <see cref="IReadOnlyList{T}"/>.
+    /// </summary>
+    public bool TryGetArray(out ReadOnlySpan<MsgPackValue> items)
+    {
+        if (Kind != MsgPackKind.Array)
+        {
+            items = default;
+            return false;
+        }
+        items = (MsgPackValue[])_ref!;
+        return true;
+    }
+
+    /// <summary>The array itself, without copying. Callers must not change it.</summary>
+    internal MsgPackValue[]? ArrayItems => Kind == MsgPackKind.Array ? (MsgPackValue[])_ref! : null;
+
     public IReadOnlyList<KeyValuePair<MsgPackValue, MsgPackValue>>? MapValue =>
         Kind == MsgPackKind.Map ? (KeyValuePair<MsgPackValue, MsgPackValue>[])_ref! : null;
 

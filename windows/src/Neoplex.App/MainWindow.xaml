@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="Neoplex.App.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:canvas="using:Microsoft.Graphics.Canvas.UI.Xaml"
+    Title="Neoplex">
+
+    <Grid x:Name="Root" Background="Black">
+        <!-- The grid. Opaque, so ClearType works (docs/windows.md, Text rendering). -->
+        <canvas:CanvasControl
+            x:Name="Canvas"
+            IsTabStop="True"
+            UseSystemFocusVisuals="False"
+            ClearColor="Black" />
+        <!-- Shown only when nvim can't be started or has failed. -->
+        <TextBlock
+            x:Name="Status"
+            Visibility="Collapsed"
+            Margin="24"
+            Foreground="White"
+            TextWrapping="Wrap"
+            IsTextSelectionEnabled="True" />
+    </Grid>
+</Window>

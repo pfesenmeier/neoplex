@@ -4,3 +4,9 @@
 
 # Recordings are local, except the test fixtures.
 !Tests/Fixtures/*.nvrec
+
+# Windows app (windows/)
+bin/
+obj/
+*.user
+.vs/

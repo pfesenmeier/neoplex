@@ -1,0 +1,63 @@
+# Neoplex for Windows
+
+A native Windows client for Neovim, in C# and WinUI 3. The plan, with its
+milestones (W0–W16) and open questions, is in [docs/windows.md](../docs/windows.md).
+
+## Status
+
+The first slice of W1 and W2:
+
+- **Neoplex.Core** (`net11.0`, no Windows APIs): msgpack codec, msgpack-rpc,
+  typed redraw events, the UI model with copy-on-write snapshots, the
+  recording format, key translation for Windows, finding `nvim.exe`, and
+  an `nvim --embed` client. Ported from `Sources/NeoplexCore`.
+- **Conformance:** the Mac app's recordings in `Tests/Fixtures` replay to
+  the same screen nvim reported and to a **byte-identical** `.snapshot`
+  (`ReplayFixtureTests`).
+- **Neoplex.App** (WinUI 3, unpackaged): one window on one embedded nvim.
+  Draws grid 1 with Win2D on each flush (colors, bold, italic, reverse,
+  all underline styles, strikethrough, cursor shapes); keys go to nvim
+  (Ctrl and Alt chords, Alt as Meta, AltGr as text, dead keys and the
+  emoji panel through `CharacterReceived`); mouse clicks, drags and the
+  wheel; resizing; focus; the title from nvim.
+- **neoplex-replay**: prints the snapshot a recording ends with, or with
+  `--sent`, what the UI sent to nvim.
+
+Not yet: `guifont` (it uses Cascadia Mono, so Nerd Font icons show as
+boxes), IME, the clipboard, `:restart`/`:connect`/`:detach`, sockets and
+named pipes, WSL, the Direct3D renderer, the Notepad-style chrome. See
+the roadmap in docs/windows.md.
+
+The renderer is Win2D for now, which docs/windows.md (WQ4) allows for W2;
+Vortice Direct2D/Direct3D replaces it in W7.
+
+## Build and run
+
+Needs Windows 11 22H2+, the .NET 11 SDK and Neovim 0.13+. No Visual Studio
+needed: the Windows App SDK comes from NuGet and is copied next to the exe.
+
+```powershell
+cd windows
+dotnet build src/Neoplex.App
+.\src\Neoplex.App\bin\x64\Debug\net11.0-windows10.0.22621.0\win-x64\Neoplex.exe [--nvim path] [--record session.nvrec] [--allow-old-nvim] [files...]
+dotnet test tests/Neoplex.Core.Tests
+dotnet run --project tools/neoplex-replay -- [--sent] session.nvrec
+```
+
+nvim is found from
+`--nvim`, `NEOPLEX_NVIM`, `PATH` (a Scoop shim resolves to the real exe),
+then the winget, Scoop and Chocolatey locations. The log is
+`%LOCALAPPDATA%\Neoplex\neoplex.log`.
+
+The fixtures are compared byte for byte, so `.gitattributes` keeps Git
+from converting their line endings on Windows.
+
+## Layout
+
+```
+Neoplex.sln
+src/Neoplex.Core/        platform-neutral core (MsgPack, Rpc, Redraw, Model, Replay, Input, Nvim)
+src/Neoplex.App/         WinUI 3 app: MainWindow (session, input), GridRenderer (Win2D), Win32 (key state, layout)
+tests/Neoplex.Core.Tests xUnit: msgpack, model, keys, the shared replay fixtures, a live nvim
+tools/neoplex-replay/    recording inspector
+```

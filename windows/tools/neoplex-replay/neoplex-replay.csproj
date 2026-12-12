@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Prints the grid snapshot a recording ends with, like the Mac app's neoplex-replay. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <AssemblyName>neoplex-replay</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Neoplex.Core\Neoplex.Core.csproj" />
+  </ItemGroup>
+
+</Project>

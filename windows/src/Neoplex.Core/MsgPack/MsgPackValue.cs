@@ -71,8 +71,13 @@ public sealed class MsgPackValue : IEquatable<MsgPackValue>
     public static MsgPackValue Array(params MsgPackValue[] items) => new(MsgPackKind.Array, 0, items);
     public static MsgPackValue Array(IEnumerable<MsgPackValue> items) => new(MsgPackKind.Array, 0, items.ToArray());
     public static MsgPackValue Map(params KeyValuePair<MsgPackValue, MsgPackValue>[] pairs) => new(MsgPackKind.Map, 0, pairs);
-    public static MsgPackValue Map(params (string Key, MsgPackValue Value)[] pairs) =>
-        new(MsgPackKind.Map, 0, pairs.Select(p => new KeyValuePair<MsgPackValue, MsgPackValue>(String(p.Key), p.Value)).ToArray());
+    public static MsgPackValue Map(params ReadOnlySpan<(string Key, MsgPackValue Value)> pairs)
+    {
+        var result = new KeyValuePair<MsgPackValue, MsgPackValue>[pairs.Length];
+        for (int i = 0; i < pairs.Length; i++)
+            result[i] = new(String(pairs[i].Key), pairs[i].Value);
+        return new(MsgPackKind.Map, 0, result);
+    }
     public static MsgPackValue Ext(sbyte type, byte[] data) => new(MsgPackKind.Ext, 0, data, type);
 
     public static implicit operator MsgPackValue(string s) => String(s);

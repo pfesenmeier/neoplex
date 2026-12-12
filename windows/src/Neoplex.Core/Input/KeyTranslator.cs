@@ -1,3 +1,5 @@
+using System.Collections.Frozen;
+
 namespace Neoplex.Core.Input;
 
 [Flags]
@@ -125,7 +127,7 @@ public static class KeyTranslator
     private static bool IsPrintableAscii(string? s) => s is { Length: 1 } && s[0] is >= ' ' and <= '~';
 
     /// <summary>Keys that have a name in nvim, by VK code. Numpad digits type their character.</summary>
-    internal static readonly Dictionary<int, string> SpecialKeys = BuildSpecialKeys();
+    internal static readonly FrozenDictionary<int, string> SpecialKeys = BuildSpecialKeys().ToFrozenDictionary();
 
     private static Dictionary<int, string> BuildSpecialKeys()
     {

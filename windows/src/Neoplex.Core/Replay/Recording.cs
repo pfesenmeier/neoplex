@@ -90,9 +90,10 @@ public static class Recording
     public static List<Entry> Read(string path)
     {
         using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-        using var bytes = new MemoryStream();
-        file.CopyTo(bytes);
-        return Decode(bytes.ToArray());
+        // Read what is there now. Anything the app appends after this is left for the next read.
+        var bytes = new byte[file.Length];
+        int n = file.ReadAtLeast(bytes, bytes.Length, throwOnEndOfStream: false);
+        return Decode(n == bytes.Length ? bytes : bytes[..n]);
     }
 }
 

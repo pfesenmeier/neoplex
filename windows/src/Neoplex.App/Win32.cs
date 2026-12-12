@@ -60,8 +60,8 @@ internal static partial class Win32
 
     private static unsafe string? Translate(int vk, uint scanCode, nint layout, bool shift, bool altGr)
     {
-        byte* state = stackalloc byte[256];
-        new Span<byte>(state, 256).Clear();
+        // stackalloc zero-fills, so every other key reads as up.
+        Span<byte> state = stackalloc byte[256];
         if (shift) state[VK_SHIFT] = 0x80;
         if (altGr)
         {
@@ -69,8 +69,12 @@ internal static partial class Win32
             state[VK_MENU] = 0x80;
         }
         char* buffer = stackalloc char[8];
-        // Flag 0x4: don't change the keyboard state, so a pending dead key survives the lookup.
-        int n = ToUnicodeEx((uint)vk, scanCode, state, buffer, 8, 0x4, layout);
+        int n;
+        fixed (byte* statePtr = state)
+        {
+            // Flag 0x4: don't change the keyboard state, so a pending dead key survives the lookup.
+            n = ToUnicodeEx((uint)vk, scanCode, statePtr, buffer, 8, 0x4, layout);
+        }
         if (n <= 0) return null;
         return new string(buffer, 0, n);
     }

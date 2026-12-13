@@ -236,6 +236,17 @@ public class ServerDiscoveryTests
     }
 
     [Fact]
+    public void MergesScannedPipesNvimDidNotList()
+    {
+        // nvim.exe lists only itself; the pipe scan finds a detached server.
+        List<KnownServer> listed = [new("//./pipe/nvim.3.0", 3, 1, IsCurrent: true), new("ssh://box")];
+        List<KnownServer> scanned = [new("//./pipe/nvim.3.0", 3, 1), new("//./pipe/nvim.7.0", 7, 9)];
+        var servers = ServerDiscovery.Merge(listed, scanned);
+        Assert.Equal(["//./pipe/nvim.3.0", "//./pipe/nvim.7.0", "ssh://box"], servers.Select(s => s.Address));
+        Assert.True(servers[0].IsCurrent);
+    }
+
+    [Fact]
     public void ReadsSshHosts()
     {
         var config = "Host a b *.wild !neg\r\n  HostName x\nhost=c # comment\nMatch all\nHost a d\n";

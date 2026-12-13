@@ -3,7 +3,7 @@ using Neoplex.Core.Nvim;
 
 namespace Neoplex.App;
 
-/// <summary>Known servers as menu items, for the + popover and the Ctrl+Shift+O switcher.</summary>
+/// <summary>Known servers as menu items, for the + popover.</summary>
 public static class ServerMenu
 {
     /// <summary>

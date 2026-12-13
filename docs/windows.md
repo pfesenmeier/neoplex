@@ -304,7 +304,13 @@ What to take from it:
   one, locally or in a container. **X** disconnects: it detaches from a
   server the window didn't start, and for one it started asks Detach or
   Quit, with Detach the default. `:connect` inside a tab moves that tab
-  to the new server; `:restart` keeps the tab.
+  to the new server and reopens the old one in a tab of its own, in the
+  old tab's place, so both stay connected. The moved tab stays selected
+  and sits after it, or, if the new server already had a tab, takes that
+  tab's place, so the server keeps its position (that tab detaches, and
+  its ownership for Quit passes to the moved tab). If
+  the old server is gone by then, its tab closes without a message.
+  `:restart` keeps the tab.
 - **Vertical tabpage bar.** nvim's tabpages (M11, hard requirement 2)
   are a vertical bar on the left of the editing surface, styled like
   Edge's vertical tabs: a Fluent pane of tab items with an icon and a
@@ -792,7 +798,8 @@ Status (2026-12-12): first pass in, not yet tried by hand.
 - App shortcuts (WQ5): `AppShortcuts` in Neoplex.Core. Ctrl+Shift+N new
   window, Ctrl+Shift+W and Alt+F4 close (through `:confirm qa`, as does
   the close button; since W4b, a window detaches instead from a server it
-  didn't start), Ctrl+Shift+O switcher (W4b), Ctrl+Shift+= / - / 0 text
+  didn't start), Ctrl+Shift+O switcher (W4b; Ctrl+Shift+W and O were
+  removed in W8 until tab shortcuts are designed), Ctrl+Shift+= / - / 0 text
   size, Ctrl+Shift+, settings. The last four are reserved but do nothing
   until W6 and W8. Not yet remappable from settings.
 - Clipboard: `ClipboardProvider` in Neoplex.Core, Win32 clipboard in the
@@ -997,12 +1004,14 @@ Status (2026-12-12): server tabs in, not yet tried by hand.
   `TabView` with a drag region after the tabs. The surface has rounded
   top corners, and it and the selected tab take nvim's background, so the
   tab joins the surface. Chrome turns light or dark with that background.
-- **+** (and Ctrl+Shift+T): New nvim, New nvim in the container, then the
-  discovered servers; one already open in a tab selects that tab.
-  **X** (and Ctrl+Shift+W) detaches, or asks Detach, Quit or Cancel for
-  a server the tab started. The close button and Alt+F4 quit started
+- **+**: New nvim, New nvim in the container, then the discovered
+  servers; one already open in a tab selects that tab. nvim.exe's
+  `serverlist` lists only itself, so a local server's list adds the
+  `\\.\pipe\nvim*` scan. **X** detaches, or asks Detach, Quit or Cancel
+  for a server the tab started. The close button and Alt+F4 quit started
   servers and detach the rest; the window goes with its last tab.
-  Ctrl+Shift+O still moves the selected tab with `:connect`.
+- Keyboard shortcuts for tabs and the Ctrl+Shift+O switcher are removed
+  until they are designed; Ctrl+Shift+T, W and O go to nvim.
 - Still to do: the menu bar row, the status bar, the vertical tabpage
   bar (W11), settings, transparency, cursor animation, and the side by
   side check against Notepad.

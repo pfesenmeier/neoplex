@@ -82,12 +82,14 @@ public sealed partial class MainWindow : Window
 
     private TabViewItem? ItemFor(EditorView view) => Tabs.TabItems.OfType<TabViewItem>().FirstOrDefault(t => ReferenceEquals(t.Tag, view));
 
-    /// <summary>Starts or attaches to a server in a new, selected tab.</summary>
-    private void AddTab(AppArguments args)
+    /// <summary>Starts or attaches to a server in a new tab: selected and last, unless placed in the background.</summary>
+    /// <param name="background">Where to put a tab that isn't selected, and the grid size to start it at.</param>
+    private void AddTab(AppArguments args, (int Index, (int Cols, int Rows) Size)? background = null)
     {
-        var view = new EditorView(args, _clipboard) { Visibility = Visibility.Collapsed };
+        var view = new EditorView(args, _clipboard) { Visibility = Visibility.Collapsed, InitialSize = background?.Size };
         view.Changed += OnViewChanged;
         view.Ended += RemoveTab;
+        view.MovedAway += OnMovedAway;
         view.CommandRequested += (_, command) => Run(command);
         Editors.Children.Add(view);
         var item = new TabViewItem
@@ -96,8 +98,46 @@ public sealed partial class MainWindow : Window
             Header = view.Label,
             IconSource = new FontIconSource { Glyph = "" }, // CommandPrompt
         };
+        if (background is { } placed)
+        {
+            var selected = Tabs.SelectedItem;
+            Tabs.TabItems.Insert(placed.Index, item);
+            if (!ReferenceEquals(Tabs.SelectedItem, selected)) Tabs.SelectedItem = selected;
+            return;
+        }
         Tabs.TabItems.Add(item);
         Tabs.SelectedItem = item;
+    }
+
+    private static bool SameServer(string? a, string? b) =>
+        a is not null && b is not null && string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// :connect moved a tab from server A to server B. Each tab is a server,
+    /// so A gets a tab of its own again where the moved tab was. If B already
+    /// had a tab, the moved tab takes that tab's place and the old one goes,
+    /// so B stays where it was; otherwise the moved tab sits after A.
+    /// </summary>
+    private void OnMovedAway(EditorView view, string oldAddress, bool owned)
+    {
+        if (ItemFor(view) is not { } item) return;
+        int index = Tabs.TabItems.IndexOf(item);
+        foreach (var duplicate in Views.Where(v => v != view && SameServer(v.Address, view.Address)).ToList())
+        {
+            if (duplicate.OwnsServer) view.TakeOwnership();
+            if (ItemFor(duplicate) is { } duplicateItem)
+            {
+                // Put the moved tab in the duplicate's slot; the duplicate's view goes once it has detached.
+                Tabs.TabItems.Remove(item);
+                Tabs.TabItems[Tabs.TabItems.IndexOf(duplicateItem)] = item;
+                Tabs.SelectedItem = item;
+            }
+            duplicate.Detach();
+        }
+        if (Views.Any(v => v != view && SameServer(v.Address, oldAddress))) return;
+        Log.Write($"reopening {oldAddress} in its own tab");
+        AddTab(_args with { Server = oldAddress, Container = null, Files = [], OwnsServer = owned, QuietIfGone = true },
+            (Math.Min(index, Tabs.TabItems.Count), view.CurrentGridSize));
     }
 
     private void OnSelectionChanged()
@@ -235,7 +275,7 @@ public sealed partial class MainWindow : Window
     private bool _newTabMenuOpen;
 
     /// <summary>
-    /// + and Ctrl+Shift+T: start nvim here or in the container, or connect to
+    /// +: start nvim here or in the container, or connect to
     /// a running server, in a new tab. A server already open in a tab is
     /// selected instead of opened twice.
     /// </summary>
@@ -307,12 +347,6 @@ public sealed partial class MainWindow : Window
         {
             case AppCommand.NewWindow:
                 new MainWindow(_args with { Files = [], Server = null }).Activate();
-                break;
-            case AppCommand.NewTab:
-                ShowNewTabMenu();
-                break;
-            case AppCommand.CloseTab:
-                if (Selected is { } view) CloseTab(view);
                 break;
             case AppCommand.CloseWindow:
                 if (Views.Any(v => v.IsLive)) RequestCloseAll();

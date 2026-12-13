@@ -12,6 +12,12 @@ public sealed record AppArguments(string? Nvim, string? Server, string? RecordPa
     /// <summary>The WSL container to start nvim in, from --container.</summary>
     public string? Container { get; init; }
 
+    /// <summary>The window started the server named by Server, so closing its tab may quit it.</summary>
+    public bool OwnsServer { get; init; }
+
+    /// <summary>If Server can't be reached, close the tab without a message (reopening a server left by :connect).</summary>
+    public bool QuietIfGone { get; init; }
+
     public static AppArguments Parse(string[] args)
     {
         string? nvim = null, server = null, record = null, container = null;

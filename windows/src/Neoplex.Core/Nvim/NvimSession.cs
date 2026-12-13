@@ -186,6 +186,12 @@ public sealed class NvimSession : IDisposable
         client?.CommandAsCurrentUi("connect " + EscapeCommandArgument(address));
     }
 
+    /// <summary>Counts the server at this address as one this session started, so closing quits it rather than detaches.</summary>
+    public void Own(string address)
+    {
+        lock (_gate) _owned.Add(address);
+    }
+
     /// <summary>Detaches this UI and leaves the server running. Ended(Detached) follows once the server has closed the channel.</summary>
     public void Detach() => Current?.CommandAsCurrentUi("detach");
 

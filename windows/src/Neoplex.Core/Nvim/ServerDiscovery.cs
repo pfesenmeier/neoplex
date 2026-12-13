@@ -30,9 +30,13 @@ public static class ServerDiscovery
         {
             try
             {
-                var result = await client.Rpc.RequestAsync("nvim_exec_lua", LuaScripts.ServerList, MsgPackValue.EmptyArray)
+                var request = client.Rpc.RequestAsync("nvim_exec_lua", LuaScripts.ServerList, MsgPackValue.EmptyArray)
                     .WaitAsync(TimeSpan.FromSeconds(2));
-                return Parse(result[0] ?? MsgPackValue.EmptyArray, result[1] ?? MsgPackValue.EmptyArray);
+                // nvim.exe's serverlist only lists itself, so a local server's peers come from the pipe scan.
+                var scan = client.Info is { IsLocal: true } ? ScanAsync() : Task.FromResult(new List<KnownServer>());
+                var result = await request;
+                var listed = Parse(result[0] ?? MsgPackValue.EmptyArray, result[1] ?? MsgPackValue.EmptyArray);
+                return Merge(listed, await scan);
             }
             catch (Exception e) when (e is RpcException or TimeoutException or InvalidOperationException) { }
         }
@@ -65,6 +69,16 @@ public static class ServerDiscovery
         }
         var hosts = (sshHosts.ArrayValue ?? []).Select(h => h.StringValue).OfType<string>();
         return [.. Sorted(servers), .. hosts.Select(h => new KnownServer("ssh://" + h))];
+    }
+
+    /// <summary>Adds scanned servers that nvim didn't list (by pid or address), keeping SSH hosts last.</summary>
+    public static List<KnownServer> Merge(List<KnownServer> listed, IEnumerable<KnownServer> scanned)
+    {
+        var servers = listed.Where(s => !s.IsSsh).ToList();
+        var pids = servers.Select(s => s.Pid).OfType<int>().ToHashSet();
+        var addresses = servers.Select(s => s.Address).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        servers.AddRange(scanned.Where(s => !(s.Pid is int p && pids.Contains(p)) && !addresses.Contains(s.Address)));
+        return [.. Sorted(servers), .. listed.Where(s => s.IsSsh)];
     }
 
     /// <summary>The current server first, then by last activity, keeping the given order for ties.</summary>

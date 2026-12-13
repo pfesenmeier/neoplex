@@ -34,8 +34,8 @@ The first slice of W1 and W2:
   `--sent`, what the UI sent to nvim.
 
 `:restart`, `:connect` and `:detach` (W4b): a window follows nvim to the
-new server over its named pipe or TCP address, `--server <addr>` attaches
-to a running server, and Ctrl+Shift+O lists the servers to switch to.
+new server over its named pipe or TCP address, and `--server <addr>`
+attaches to a running server.
 
 WSL containers (W5, in progress): `--container <name>` runs nvim in a
 WSL container you created (see docs/wslc.md for the setup; Neoplex

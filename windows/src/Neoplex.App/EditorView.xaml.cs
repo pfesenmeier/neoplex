@@ -48,6 +48,26 @@ public sealed partial class EditorView : UserControl, IDisposable
     public event Action<EditorView>? Ended;
     /// <summary>An app shortcut the window handles (new tab, close tab, new window).</summary>
     public event Action<EditorView, AppCommand>? CommandRequested;
+    /// <summary>
+    /// :connect moved this tab to another server and left the old one
+    /// running: its address, and whether this tab had started it.
+    /// </summary>
+    public event Action<EditorView, string, bool>? MovedAway;
+
+    /// <summary>The server :connect is moving away from, until the new one attaches. UI thread only.</summary>
+    private (string Address, bool Owned)? _leaving;
+
+    /// <summary>The grid size to start at while the tab has never been shown (a background tab).</summary>
+    internal (int Cols, int Rows)? InitialSize { get; init; }
+
+    /// <summary>The grid size the tab's current area fits.</summary>
+    internal (int Cols, int Rows) CurrentGridSize => GridSize();
+
+    /// <summary>Counts the current server as one this tab started (it took over from a tab that did).</summary>
+    public void TakeOwnership()
+    {
+        if (Address is { } address) _session?.Own(address);
+    }
 
     internal EditorView(AppArguments args, Clipboard clipboard)
     {
@@ -198,7 +218,8 @@ public sealed partial class EditorView : UserControl, IDisposable
         string[] pathPrefix = File.Exists(Path.Combine(conpty, "conpty.dll")) ? [conpty] : [];
         if (pathPrefix.Length == 0) Log.Write("no bundled ConPTY in " + conpty + "; :terminal uses the system one");
 
-        var (cols, rows) = GridSize();
+        // A tab that has never been shown has no area of its own yet.
+        var (cols, rows) = Canvas.ActualWidth <= 0 && InitialSize is { } initial ? initial : GridSize();
         _session = new NvimSession(new NvimClient.Options
         {
             Executable = nvim,
@@ -224,11 +245,18 @@ public sealed partial class EditorView : UserControl, IDisposable
             var version = await _session.StartAsync();
             if (_disposed) return;
             Log.Write($"attached to nvim {version} at {_args.Server ?? (container is not null ? "wslc://" + container : nvim)} ({_session.Current?.Address})");
+            if (_args.OwnsServer && Address is { } owned) _session.Own(owned);
             OnAttached();
             _session.SetFocus(_focused);
         }
         catch (NvimClient.StartException e)
         {
+            if (_args.QuietIfGone)
+            {
+                Log.Write($"{_args.Server} is gone: {e.Message}");
+                End();
+                return;
+            }
             _exited = true;
             ShowStatus(e.Message);
             Changed?.Invoke(this);
@@ -255,8 +283,13 @@ public sealed partial class EditorView : UserControl, IDisposable
                 break;
             case NvimSession.Event.Moving m:
                 Log.Write($"moving: {m.Move}");
+                // Still on the old server here: note it, to reopen once the new one attaches.
+                (string, bool)? leaving = m.Move is NvimSession.Move.Connect && _session?.Current?.Address is { } from
+                    ? (from, _session.OwnsServer)
+                    : null;
                 DispatcherQueue.TryEnqueue(() =>
                 {
+                    _leaving = leaving;
                     _attached = false;
                     _mouseButton = null;
                     _holdFonts = true;
@@ -265,11 +298,25 @@ public sealed partial class EditorView : UserControl, IDisposable
                 break;
             case NvimSession.Event.Attached a:
                 Log.Write($"attached to {a.Address} (nvim {a.Version})");
-                DispatcherQueue.TryEnqueue(OnAttached);
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    OnAttached();
+                    if (_leaving is { } left && !string.Equals(left.Address, Address, StringComparison.OrdinalIgnoreCase))
+                    {
+                        _leaving = null;
+                        MovedAway?.Invoke(this, left.Address, left.Owned);
+                    }
+                    _leaving = null;
+                });
                 break;
             case NvimSession.Event.AttachFailed f:
                 Log.Write(f.ToString());
-                DispatcherQueue.TryEnqueue(() => ShowAttachFailed(f));
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    // Go Back returns to the old server, so there is nothing to reopen.
+                    _leaving = null;
+                    ShowAttachFailed(f);
+                });
                 break;
             case NvimSession.Event.Ended end:
                 Log.Write($"ended: {end.Disconnect}");
@@ -591,8 +638,7 @@ public sealed partial class EditorView : UserControl, IDisposable
                 break;
             case KeyAction.AppShortcut shortcut:
                 if (shortcut.Command != AppCommand.System) e.Handled = true;
-                if (shortcut.Command == AppCommand.Switcher) ShowSwitcher();
-                else CommandRequested?.Invoke(this, shortcut.Command);
+                CommandRequested?.Invoke(this, shortcut.Command);
                 break;
         }
     }
@@ -697,48 +743,6 @@ public sealed partial class EditorView : UserControl, IDisposable
     {
         if (Client is { } client) client.Open(paths);
         else _pendingOpen.AddRange(paths);
-    }
-
-    // MARK: Server switcher
-
-    private bool _switcherOpen;
-
-    /// <summary>
-    /// The minimal switcher (Ctrl+Shift+O): moves this tab to another server
-    /// with :connect, so nvim's own rules about stopping or keeping the old
-    /// server apply. The + button opens servers in a new tab instead.
-    /// </summary>
-    private async void ShowSwitcher()
-    {
-        if (_switcherOpen || _session is null) return;
-        _switcherOpen = true;
-        try
-        {
-            var servers = await ServerDiscovery.ListAsync(Client);
-            var current = _session.Current?.Address;
-            var menu = new MenuFlyout();
-            menu.Items.Add(new MenuFlyoutItem { Text = "Switch This Tab's Server", IsEnabled = false });
-            menu.Items.Add(new MenuFlyoutSeparator());
-            ServerMenu.AddServers(menu.Items, servers, current, address =>
-            {
-                Log.Write("switcher: connect " + address);
-                _session?.Connect(address);
-            });
-            menu.Closed += (_, _) => Input.Focus(FocusState.Programmatic);
-            // At nvim's cursor, where the eye already is.
-            var m = _renderer.Metrics;
-            var cursor = _snapshot?.Cursor ?? new CursorPosition(1, 0, 0);
-            var at = new Windows.Foundation.Point(GridRenderer.Padding + cursor.Col * m.CellWidth, GridRenderer.Padding + (cursor.Row + 1) * m.CellHeight);
-            menu.ShowAt(Root, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions { Position = at });
-        }
-        catch (Exception e)
-        {
-            Log.Write("switcher failed: " + e.Message);
-        }
-        finally
-        {
-            _switcherOpen = false;
-        }
     }
 
     /// <summary>The current connection, for the + popover's discovery.</summary>

@@ -7,11 +7,6 @@ public enum AppCommand
 {
     NewWindow,
     CloseWindow,
-    /// <summary>Opens the + popover to connect to a server or start one in a new tab.</summary>
-    NewTab,
-    /// <summary>Detaches the selected tab from its server, or asks Detach or Quit for one the window started.</summary>
-    CloseTab,
-    Switcher,
     TextBigger,
     TextSmaller,
     TextReset,
@@ -33,9 +28,6 @@ public sealed class AppShortcuts(IReadOnlyDictionary<int, AppCommand> ctrlShift)
     public static readonly AppShortcuts Default = new(new Dictionary<int, AppCommand>
     {
         ['N'] = AppCommand.NewWindow,
-        ['T'] = AppCommand.NewTab,
-        ['W'] = AppCommand.CloseTab,
-        ['O'] = AppCommand.Switcher,
         [0xBB] = AppCommand.TextBigger,  // VK_OEM_PLUS, the =/+ key
         [0x6B] = AppCommand.TextBigger,  // VK_ADD, numpad +
         [0xBD] = AppCommand.TextSmaller, // VK_OEM_MINUS

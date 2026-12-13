@@ -988,6 +988,25 @@ same size, scale and theme, the title bar, menu row, status bar and
 surface match in height, spacing and color; a Windows user would take
 it for an inbox app.
 
+Status (2026-12-12): server tabs in, not yet tried by hand.
+- `EditorView` holds what `MainWindow` used to: one `NvimSession`, its
+  grid, input box, mouse, blink and switcher. The window keeps every
+  tab's view in one grid and shows the selected one; the others stay
+  attached and get the window's size when shown again.
+- Title bar: `ExtendsContentIntoTitleBar`, a tall caption, Mica, a
+  `TabView` with a drag region after the tabs. The surface has rounded
+  top corners, and it and the selected tab take nvim's background, so the
+  tab joins the surface. Chrome turns light or dark with that background.
+- **+** (and Ctrl+Shift+T): New nvim, New nvim in the container, then the
+  discovered servers; one already open in a tab selects that tab.
+  **X** (and Ctrl+Shift+W) detaches, or asks Detach, Quit or Cancel for
+  a server the tab started. The close button and Alt+F4 quit started
+  servers and detach the rest; the window goes with its last tab.
+  Ctrl+Shift+O still moves the selected tab with `:connect`.
+- Still to do: the menu bar row, the status bar, the vertical tabpage
+  bar (W11), settings, transparency, cursor animation, and the side by
+  side check against Notepad.
+
 ### Phase WD: native UI
 
 **W9–W12.** Multigrid, smooth scrolling, pane chrome, `ext_popupmenu`,

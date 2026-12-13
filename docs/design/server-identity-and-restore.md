@@ -294,6 +294,18 @@ Recent.
 
 ## 4. Right-click a tab
 
+> **First pass built (2026-12-13).** The menu has New worktree… or New
+> workspace…, Worktrees ▸ or Workspaces ▸ (each with its branch; checked
+> when a tab or a discovered server is in it; picking one selects that
+> tab, connects, or starts a server there), New server in this folder,
+> Copy path, Open in Explorer (local only), Detach, and Quit server for
+> one the tab started. Commands run through the tab's server by
+> `Lua/run.lua` (`vim.system`, result sent back as `neoplex.run`), so nvim
+> never blocks. `identity.lua` now also returns `main`, the main
+> checkout, which the default folder is next to. The dialog knows git's
+> local branches: an existing one is checked out, a new one is made from
+> From (default `HEAD`). Not yet: Remove worktree.
+
 | Item | Shown when |
 |---|---|
 | New worktree… (git) or New workspace… (jj) | the tab's identity has a repo |

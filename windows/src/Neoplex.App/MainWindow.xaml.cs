@@ -82,9 +82,9 @@ public sealed partial class MainWindow : Window
 
     private TabViewItem? ItemFor(EditorView view) => Tabs.TabItems.OfType<TabViewItem>().FirstOrDefault(t => ReferenceEquals(t.Tag, view));
 
-    /// <summary>Starts or attaches to a server in a new tab: selected and last, unless placed in the background.</summary>
+    /// <summary>Starts or attaches to a server in a new tab: selected and last (or at <paramref name="at"/>), unless placed in the background.</summary>
     /// <param name="background">Where to put a tab that isn't selected, and the grid size to start it at.</param>
-    private void AddTab(AppArguments args, (int Index, (int Cols, int Rows) Size)? background = null)
+    private void AddTab(AppArguments args, (int Index, (int Cols, int Rows) Size)? background = null, int? at = null)
     {
         var view = new EditorView(args, _clipboard) { Visibility = Visibility.Collapsed, InitialSize = background?.Size };
         view.Changed += OnViewChanged;
@@ -98,6 +98,7 @@ public sealed partial class MainWindow : Window
             Header = new TabHeader(),
             IconSource = new FontIconSource { Glyph = "" }, // CommandPrompt
         };
+        item.ContextRequested += (_, e) => OnTabContextRequested(view, item, e);
         if (background is { } placed)
         {
             var selected = Tabs.SelectedItem;
@@ -106,7 +107,8 @@ public sealed partial class MainWindow : Window
         }
         else
         {
-            Tabs.TabItems.Add(item);
+            if (at is int index && index < Tabs.TabItems.Count) Tabs.TabItems.Insert(index, item);
+            else Tabs.TabItems.Add(item);
             Tabs.SelectedItem = item;
         }
         RefreshLabels();
@@ -380,11 +382,13 @@ public sealed partial class MainWindow : Window
         AddTab(_args with { Server = address, Container = null, Folder = null, Files = [] });
     }
 
-    private void StartServer(RecentServers recent, ServerSpec spec)
+    /// <summary>Starts a server at <paramref name="spec"/> in a new tab, last or right after <paramref name="after"/>, and keeps it in Recent.</summary>
+    private void StartServer(RecentServers recent, ServerSpec spec, EditorView? after = null)
     {
         recent.Add(spec);
         Log.Write($"new tab: start in {spec.Container ?? "Windows"} at {spec.Folder}");
-        AddTab(_args with { Server = null, Container = spec.Container, Folder = spec.Folder, Files = [] });
+        int? at = after is not null && ItemFor(after) is { } afterItem ? Tabs.TabItems.IndexOf(afterItem) + 1 : null;
+        AddTab(_args with { Server = null, Container = spec.Container, Folder = spec.Folder, Files = [] }, at: at);
     }
 
     /// <summary>

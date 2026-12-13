@@ -9,6 +9,7 @@ namespace Neoplex.Core.Nvim;
 /// </summary>
 /// <param name="Cwd">The server's global cwd, not one window's :lcd.</param>
 /// <param name="Root">The nearest folder with .jj or .git, or null outside a repo.</param>
+/// <param name="Main">The main checkout's folder (a bare git repo's own folder), which new worktrees go next to.</param>
 /// <param name="Vcs">"jj" or "git".</param>
 /// <param name="Repo">The repo's name: the main checkout's folder name.</param>
 /// <param name="Worktree">The git worktree or jj workspace's folder name; null for the main checkout.</param>
@@ -20,7 +21,8 @@ public sealed record ServerIdentity(
     string? Vcs = null,
     string? Repo = null,
     string? Worktree = null,
-    string? Ref = null)
+    string? Ref = null,
+    string? Main = null)
 {
     /// <summary>Reads the map identity.lua returns; null when it has no cwd.</summary>
     public static ServerIdentity? Parse(MsgPackValue value)
@@ -28,7 +30,7 @@ public sealed record ServerIdentity(
         if (value["cwd"]?.StringValue is not { Length: > 0 } cwd) return null;
         static string? Text(MsgPackValue? v) => v?.StringValue is { Length: > 0 } s ? s : null;
         return new ServerIdentity(cwd, Text(value["home"]), Text(value["root"]), Text(value["vcs"]),
-            Text(value["repo"]), Text(value["worktree"]), Text(value["ref"]));
+            Text(value["repo"]), Text(value["worktree"]), Text(value["ref"]), Text(value["main"]));
     }
 
     /// <summary>

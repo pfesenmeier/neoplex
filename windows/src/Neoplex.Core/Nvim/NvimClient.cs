@@ -178,6 +178,12 @@ public sealed class NvimClient : IDisposable
     public const string LeavingMethod = "neoplex.leaving";
     /// <summary>Sent from the server's UILeave for this UI (:detach, :connect).</summary>
     public const string DetachedMethod = "neoplex.detached";
+    /// <summary>Sent by Lua/run.lua when a command started by <see cref="RunAsync"/> ends.</summary>
+    public const string RunMethod = "neoplex.run";
+
+    /// <summary>Commands started by <see cref="RunAsync"/>, by request id, until their result comes.</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<long, TaskCompletionSource<CommandResult>> _runs = new();
+    private long _nextRun;
 
     /// <summary>How long a container child gets to close the channel itself after letting this UI go.</summary>
     private static readonly TimeSpan DetachGrace = TimeSpan.FromMilliseconds(300);
@@ -404,6 +410,15 @@ public sealed class NvimClient : IDisposable
                 });
             return;
         }
+        if (method == RunMethod)
+        {
+            if (args.Count > 1 && args[0].Int64Value is long id && _runs.TryRemove(id, out var run))
+                run.TrySetResult(new CommandResult(
+                    args[1]["code"]?.IntValue ?? -1,
+                    args[1]["stdout"]?.StringValue ?? "",
+                    args[1]["stderr"]?.StringValue ?? ""));
+            return;
+        }
         if (method == IdentityMethod)
         {
             if (args.Count > 0 && ServerIdentity.Parse(args[0]) is { } identity)
@@ -436,9 +451,35 @@ public sealed class NvimClient : IDisposable
         }
     }
 
+    /// <summary>
+    /// Runs a command on the server with vim.system (Lua/run.lua), in
+    /// <paramref name="folder"/>, without blocking nvim. Being the server's own
+    /// process, it sees the server's paths and PATH, so it works the same in a
+    /// container. A command that can't start comes back with code -1 and the reason.
+    /// </summary>
+    public async Task<CommandResult> RunAsync(IReadOnlyList<string> command, string folder, CancellationToken cancel = default)
+    {
+        if (_rpc is not { } rpc || ChannelId is not long chan) throw new RpcException.ConnectionClosed();
+        long id = Interlocked.Increment(ref _nextRun);
+        var result = new TaskCompletionSource<CommandResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _runs[id] = result;
+        try
+        {
+            var started = await rpc.RequestAsync("nvim_exec_lua", LuaScripts.Run,
+                MsgPackValue.Array(chan, id, MsgPackValue.Array(command.Select(c => (MsgPackValue)c)), folder));
+            if (started.StringValue is { } reason) return new CommandResult(-1, "", reason);
+            return await result.Task.WaitAsync(cancel);
+        }
+        finally
+        {
+            _runs.TryRemove(id, out _);
+        }
+    }
+
     private async Task OnClosedAsync()
     {
         var disconnect = await ClassifyCloseAsync();
+        foreach (var run in _runs.Values) run.TrySetException(new RpcException.ConnectionClosed());
         if (_ownsRecorder) _recorder?.Dispose();
         Closed?.Invoke(disconnect);
     }
@@ -646,4 +687,13 @@ public sealed class NvimClient : IDisposable
         Terminate();
         _process?.Dispose();
     }
+}
+
+/// <summary>How a command run on the server ended (<see cref="NvimClient.RunAsync"/>).</summary>
+public sealed record CommandResult(int Code, string Stdout, string Stderr)
+{
+    public bool Succeeded => Code == 0;
+
+    /// <summary>What to show when it failed: stderr, else stdout, else the exit code.</summary>
+    public string Error => Stderr.Trim() is { Length: > 0 } e ? e : Stdout.Trim() is { Length: > 0 } o ? o : $"exit code {Code}";
 }

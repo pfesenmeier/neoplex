@@ -121,6 +121,94 @@ public class NvimIntegrationTests
         }
     }
 
+    /// <summary>
+    /// The tab menu's commands run through the server (Lua/run.lua): list a
+    /// repo's worktrees, add one next to the main checkout, and the new one's
+    /// identity points back at the main checkout. jj too when it is on PATH.
+    /// </summary>
+    [Fact]
+    public async Task ListsAndAddsWorktreesThroughTheServer()
+    {
+        var nvim = NvimLocator.Find();
+        Assert.SkipWhen(nvim is null, "no nvim on PATH");
+        Assert.SkipWhen(Which("git") is null, "no git on PATH");
+        var cancel = TestContext.Current.CancellationToken;
+
+        var dir = Directory.CreateTempSubdirectory("neoplex-worktree-");
+        try
+        {
+            var main = Path.Combine(dir.FullName, "proj");
+            Directory.CreateDirectory(main);
+            Run("git", main, "init", "-q", "-b", "trunk");
+            Run("git", main, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x");
+
+            using (var client = await StartIn(nvim!, main))
+            {
+                var identity = client.Identity!;
+                Assert.True(ServerIdentity.SamePath(main, identity.Main!), identity.Main);
+
+                var path = Worktrees.DefaultPath(identity, "feat/a");
+                Assert.True(ServerIdentity.SamePath(Path.Combine(dir.FullName, "proj.feat-a"), path), path);
+                var added = await client.RunAsync(Worktrees.AddCommand("git", "feat/a", path, "HEAD", branchExists: false), identity.Root!, cancel);
+                Assert.True(added.Succeeded, added.Error);
+
+                var listed = await client.RunAsync(Worktrees.ListCommand("git"), identity.Root!, cancel);
+                Assert.True(listed.Succeeded, listed.Error);
+                var trees = Worktrees.Parse("git", listed.Stdout);
+                Assert.Equal([("proj", "trunk", true), ("proj.feat-a", "feat/a", false)], trees.Select(t => (t.Name, t.Ref, t.IsMain)));
+
+                // The same branch again fails with git's own message.
+                var again = await client.RunAsync(Worktrees.AddCommand("git", "feat/a", path + "2", "HEAD", branchExists: true), identity.Root!, cancel);
+                Assert.False(again.Succeeded);
+                Assert.Contains("feat/a", again.Error);
+
+                var missing = await client.RunAsync(["no-such-tool-neoplex"], identity.Root!, cancel);
+                Assert.Equal(-1, missing.Code);
+                client.Terminate();
+            }
+            using (var client = await StartIn(nvim!, Path.Combine(dir.FullName, "proj.feat-a")))
+            {
+                Assert.True(ServerIdentity.SamePath(main, client.Identity!.Main!), client.Identity.Main);
+                client.Terminate();
+            }
+
+            if (Which("jj") is not null)
+            {
+                var jjMain = Path.Combine(dir.FullName, "jjr");
+                Directory.CreateDirectory(jjMain);
+                Run("jj", jjMain, "git", "init");
+                using var client = await StartIn(nvim!, jjMain);
+                var identity = client.Identity!;
+                var path = Worktrees.DefaultPath(identity, "ws");
+                var added = await client.RunAsync(Worktrees.AddCommand("jj", "ws", path, "@", branchExists: false), identity.Root!, cancel);
+                Assert.True(added.Succeeded, added.Error);
+                var listed = await client.RunAsync(Worktrees.ListCommand("jj"), identity.Root!, cancel);
+                Assert.True(listed.Succeeded, listed.Error);
+                var spaces = Worktrees.Parse("jj", listed.Stdout);
+                Assert.Equal(["default", "ws"], spaces.Select(s => s.Name).Order());
+                Assert.True(ServerIdentity.SamePath(path, spaces.Single(s => s.Name == "ws").Path), spaces.Single(s => s.Name == "ws").Path);
+                client.Terminate();
+            }
+        }
+        finally
+        {
+            try { dir.Delete(recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    private static async Task<NvimClient> StartIn(string nvim, string folder)
+    {
+        var client = new NvimClient(new NvimClient.Options
+        {
+            Executable = nvim,
+            ExtraArguments = ["--clean", "-n"],
+            AllowOlderNvim = true,
+            WorkingDirectory = folder,
+        });
+        await client.StartAsync();
+        return client;
+    }
+
     private static async Task<ServerIdentity> IdentityAt(string nvim, string folder)
     {
         using var client = new NvimClient(new NvimClient.Options

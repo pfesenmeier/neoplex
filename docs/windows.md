@@ -845,6 +845,13 @@ Status 2026-12-12: step 1 first pass done. `identity.lua` runs in the
 probe and at attach, with a `DirChanged` autocmd that sends
 `neoplex.identity`; tabs, tooltips, the window title and the grouped +
 menu use it. Not yet checked by eye in the app.
+Status 2026-12-13: step 4's first pass is the Create… dialog in the +
+menu, with Recent (`recent.json`). Step 3 first pass done: the tab's
+right-click menu with New worktree/workspace, the list of existing
+ones, New server in this folder, Copy path, Open in Explorer, Detach
+and Quit, running git and jj through the tab's own server
+(`Lua/run.lua`). Tested through nvim in `NvimIntegrationTests`; not yet
+checked by eye in the app.
 
 *Exit:* two worktrees of one repo, one native and one in the container,
 show as `neoplex` and `neoplex · <name>` grouped under `neoplex` in the

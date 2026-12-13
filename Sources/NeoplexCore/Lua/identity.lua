@@ -3,8 +3,9 @@
 -- quick and never starts a process.
 -- Argument: a UI's channel id, or nothing. With a channel, also sends
 -- 'neoplex.identity' to it whenever the global cwd changes.
--- Returns {pid, active, cwd, home, root, vcs, repo, worktree, ref}; keys that
--- don't apply are missing.
+-- Returns {pid, active, cwd, home, root, main, vcs, repo, worktree, ref}; keys
+-- that don't apply are missing. main is the main checkout's folder (for a
+-- bare git repo, the repo folder itself), which new worktrees go next to.
 local chan = ...
 local uv = vim.uv
 local fs = vim.fs
@@ -45,6 +46,7 @@ end
 
 local function git(root, info)
   info.vcs = 'git'
+  info.main = root
   local dot = fs.joinpath(root, '.git')
   if kind(dot) == 'directory' then
     info.repo = fs.basename(root)
@@ -68,12 +70,14 @@ local function git(root, info)
   common = resolve(git_dir, common)
   local name = fs.basename(common)
   -- <main>/.git names the repo after <main>; a bare repo foo.git after itself.
-  info.repo = name == '.git' and fs.basename(fs.dirname(common)) or name:gsub('%.git$', '')
+  info.main = name == '.git' and fs.dirname(common) or common
+  info.repo = name == '.git' and fs.basename(info.main) or (name:gsub('%.git$', ''))
   info.worktree = fs.basename(root)
 end
 
 local function jj(root, info)
   info.vcs = 'jj'
+  info.main = root
   local repo = fs.joinpath(root, '.jj', 'repo')
   if kind(repo) == 'directory' then
     info.repo = fs.basename(root)
@@ -82,7 +86,8 @@ local function jj(root, info)
   -- Another workspace: .jj/repo is a file holding the path of <main>/.jj/repo.
   local pointer = read(repo)
   if pointer and pointer ~= '' then
-    info.repo = fs.basename(fs.dirname(fs.dirname(resolve(fs.joinpath(root, '.jj'), pointer))))
+    info.main = fs.dirname(fs.dirname(resolve(fs.joinpath(root, '.jj'), pointer)))
+    info.repo = fs.basename(info.main)
   else
     info.repo = fs.basename(root)
   end

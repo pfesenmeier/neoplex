@@ -6,6 +6,10 @@ Status: **brainstorm for discussion.** It feeds the **cwd**, **Repo**,
 identity part of the [workspaces draft](../workspaces.md), and the window
 title. Companion to [program status over OSC](osc-status.md).
 
+On Windows, asking nvim (idea 10) is the main path, since containers and
+SSH servers have files Windows can't read: see
+[server-identity-and-restore.md](server-identity-and-restore.md).
+
 The question: how does Neoplex learn each server's working directory,
 which repo and worktree it belongs to, and the branch or jj change it is
 on, using stock Neovim or a few lines of config?

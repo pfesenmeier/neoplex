@@ -1009,12 +1009,45 @@ Status (2026-12-12): server tabs in, not yet tried by hand.
   `serverlist` lists only itself, so a local server's list adds the
   `\\.\pipe\nvim*` scan. **X** detaches, or asks Detach, Quit or Cancel
   for a server the tab started. The close button and Alt+F4 quit started
-  servers and detach the rest; the window goes with its last tab.
+  servers and detach the rest; the window goes with its last tab. W8b
+  changes this to detach from all (WQ23).
 - Keyboard shortcuts for tabs and the Ctrl+Shift+O switcher are removed
   until they are designed; Ctrl+Shift+T, W and O go to nvim.
 - Still to do: the menu bar row, the status bar, the vertical tabpage
   bar (W11), settings, transparency, cursor animation, and the side by
   side check against Notepad.
+
+**W8b. Server identity, restore, new server and worktrees (L).** Design
+in [design/server-identity-and-restore.md](design/server-identity-and-restore.md).
+In order:
+
+1. **Identity.** `Lua/identity.lua` runs inside each server and reads
+   files only: cwd, repo root, git or jj, repo name, worktree or
+   workspace, and git branch. The probe and an injected `DirChanged`
+   notification deliver it. Tabs are labelled `repo · worktree` (or the
+   folder outside a repo), the host first when it isn't local; the +
+   menu groups servers by repo.
+2. **Restore.** Each tab is saved as destination plus folder in
+   `%LOCALAPPDATA%\Neoplex\state.json`, with a recent list in the +
+   menu. At launch a tab reattaches by address, then by destination and
+   root; otherwise it is a placeholder. Only the selected placeholder
+   starts at launch, the rest when selected (WQ24). Quitting and closing
+   a window detach from every server (WQ23).
+3. **Tab context menu.** New worktree (git) or New workspace (jj), next
+   to the main checkout by default (WQ25), run through the tab's own
+   server with `vim.system`, then opened in a new tab; a list of the
+   existing ones.
+4. **New server wizard.** Destination (Local, a container, later SSH),
+   folder, and for a repo: this checkout, an existing worktree, or a new
+   one.
+
+The quit, resume and worktree location settings come with W13a.
+*Exit:* two worktrees of one repo, one native and one in the container,
+show as `neoplex` and `neoplex · <name>` grouped under `neoplex` in the
++ menu; quitting and relaunching brings both tabs back attached; after
+`:qa` in one, relaunching shows it as a placeholder that starts when
+selected; New worktree from the right-click menu opens a third tab on a
+new branch.
 
 ### Phase WD: native UI
 
@@ -1132,3 +1165,6 @@ work there as in the grid.
 | WQ20 | `localhost` URLs from an SSH server | W15, after the Ssh host | Offer to forward the port through Neoplex's Ssh host and rewrite the URL; never forward without asking. |
 | WQ21 | A WSL container (`wslc`) as the Linux host? | W5 | **Decided 2026-12-12: yes, and the only Linux host** (it replaces the WSL distro host, WQ10). Design in [wslc.md](wslc.md): one user-owned container reached through `wslc exec -i`. **Tested 2026-12-12 (C1–C7):** a running container keeps the session up, `wslc exec -i` is binary-safe, and the relay works. Run `wslc.exe`, not the API: the API can't join the CLI's session, and an API session dies with the app. Projects go in a volume, since Windows bind mounts are as slow as `/mnt/c`. A stopped session or container comes back on the next `wslc` call or `wslc container start`. Left: whether anything starts the session after a real reboot. |
 | WQ22 | What do the title-bar tabs show? | W8 | **Decided 2026-12-12: connected servers.** Each tab holds its own `NvimSession` and grid, so one window can hold several servers (the Mac's one session per window, #6, doesn't carry over). Background tabs stay attached at the window's size, so switching is instant. **+** opens the server switcher as a popover (connect or create); **X** detaches, or asks Detach or Quit for a server the window started. nvim's tabpages move to a vertical bar on the left, styled like Edge's vertical tabs. |
+| WQ23 | Quitting the app or closing a window: detach from servers Neoplex started, or quit them? | W8b | **Decided 2026-12-12: detach from all.** Servers keep running, so the next launch reattaches at once. **X** → Quit on a tab, or `:qa`, ends a server. Changes W8's current close behavior. A quit setting (detach, quit started servers, ask) comes later ([design](design/server-identity-and-restore.md#customization-later)). |
+| WQ24 | Restored tabs whose server is gone: start them all at launch, or when selected? | W8b | **Decided 2026-12-12: only the selected tab at launch**; the others start when first selected, so launch doesn't boot every container. A resume setting (restore, restore without starting, start fresh; start selected, all or none) comes later. |
+| WQ25 | Where do new worktrees and jj workspaces go? | W8b | **Decided 2026-12-12: next to the main checkout**, `<parent>/<repo>.<name>`, editable in the dialog. A location pattern setting, per destination, comes later. Removing follows Mac #17: an explicit item, server stopped, tree clean, confirm, never delete a branch. |

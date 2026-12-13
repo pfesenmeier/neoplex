@@ -3,6 +3,10 @@
 Status: **draft for discussion.** Nothing here is decided until it is
 recorded in [open-questions.md](open-questions.md) (#16–#19).
 
+The Windows app takes identity, restore, recents and worktrees first, in
+W8b: see
+[design/server-identity-and-restore.md](design/server-identity-and-restore.md).
+
 ## The idea
 
 Every nvim is already a server. `nvim --listen <socket>` (or the socket

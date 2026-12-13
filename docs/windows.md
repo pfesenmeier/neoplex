@@ -803,6 +803,10 @@ Status (2026-12-12): server tabs in, not yet tried by hand.
   `TabView` with a drag region after the tabs. The surface has rounded
   top corners, and it and the selected tab take nvim's background, so the
   tab joins the surface. Chrome turns light or dark with that background.
+- Tabs reorder by dragging within the strip. `TabView`'s own transitions
+  slide tabs on a move, add or close, and follow Windows' Animation
+  effects setting (off means no animation, as Reduce Motion does on the
+  Mac). A tab dropped outside the window stays put; tear-out is not designed.
 - **+**: New nvim, New nvim in the container, then the discovered
   servers; one already open in a tab selects that tab. nvim.exe's
   `serverlist` lists only itself, so a local server's list adds the

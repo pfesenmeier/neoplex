@@ -19,7 +19,9 @@
         <!--
             Server tabs in the title bar (WQ22). Tabs carry no content of their own:
             every tab's EditorView lives in Editors below, so background tabs stay
-            attached and switching is instant.
+            attached and switching is instant. Tabs reorder by dragging within the
+            strip. WinUI's own transitions slide them on a move, add or close; they
+            stay off while Windows' Animation effects setting is off.
         -->
         <TabView
             x:Name="Tabs"
@@ -28,8 +30,8 @@
             IsAddTabButtonVisible="True"
             TabWidthMode="SizeToContent"
             CanReorderTabs="True"
-            CanDragTabs="False"
-            AllowDropTabs="False">
+            CanDragTabs="True"
+            AllowDropTabs="True">
             <TabView.Resources>
                 <!-- The selected tab takes nvim's background, so it joins the editing surface below. -->
                 <SolidColorBrush x:Key="TabViewItemHeaderBackgroundSelected" Color="Black" />

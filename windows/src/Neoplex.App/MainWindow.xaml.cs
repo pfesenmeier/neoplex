@@ -49,6 +49,8 @@ public sealed partial class MainWindow : Window
         Tabs.AddTabButtonClick += (_, _) => ShowNewTabMenu();
         Tabs.TabCloseRequested += (_, e) => { if (e.Tab.Tag is EditorView view) CloseTab(view); };
         Tabs.SelectionChanged += (_, _) => OnSelectionChanged();
+        // A drag leaves focus on the tab; give it back to nvim. A tab dropped outside the window stays put.
+        Tabs.TabDragCompleted += (_, _) => Selected?.FocusInput();
 
         Activated += (_, e) =>
         {
@@ -176,14 +178,14 @@ public sealed partial class MainWindow : Window
 
     private void OnSelectionChanged()
     {
-        var selected = Selected;
+        // A drag to reorder takes the tab out and puts it back, passing through no selection; keep the editor shown meanwhile.
+        if (Selected is not { } selected) return;
         foreach (var view in Views)
         {
             bool isSelected = view == selected;
             view.Visibility = isSelected ? Visibility.Visible : Visibility.Collapsed;
             view.SetActive(isSelected && _active);
         }
-        if (selected is null) return;
         ApplyLook(selected);
         selected.FocusInput();
     }

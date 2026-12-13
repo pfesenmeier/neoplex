@@ -95,6 +95,7 @@
     { "name": "-", "vk": 189, "mods": ["control", "shift"], "chars": "-", "shifted": "_", "expect": "app", "command": "TextSmaller" },
     { "name": "0", "vk": 48, "mods": ["control", "shift"], "chars": "0", "shifted": ")", "expect": "app", "command": "TextReset" },
     { "name": ",", "vk": 188, "mods": ["control", "shift"], "chars": ",", "shifted": "<", "expect": "app", "command": "Settings" },
+    { "name": "f", "vk": 70, "mods": ["control", "shift"], "chars": "f", "shifted": "F", "expect": "app", "command": "ToggleChrome" },
     { "name": "n", "vk": 78, "mods": ["control"], "chars": "n", "shifted": "N", "expect": "<C-n>", "note": "plain Ctrl chords stay nvim's" },
     { "name": "n", "vk": 78, "mods": ["control", "alt", "shift"], "chars": "n", "shifted": "N", "expect": "<C-M-S-n>", "note": "with Alt too, it's nvim's" },
     { "name": "=", "vk": 187, "mods": ["control"], "chars": "=", "shifted": "+", "expect": "<C-=>" }

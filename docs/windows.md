@@ -599,8 +599,9 @@ Status (2026-12-12): first pass in, not yet tried by hand.
   the close button; since W4b, a window detaches instead from a server it
   didn't start), Ctrl+Shift+O switcher (W4b; Ctrl+Shift+W and O were
   removed in W8 until tab shortcuts are designed), Ctrl+Shift+= / - / 0 text
-  size, Ctrl+Shift+, settings. The last four are reserved but do nothing
-  until W6 and W8. Not yet remappable from settings.
+  size, Ctrl+Shift+, settings, Ctrl+Shift+F hides or shows the tabs and
+  title bar. Text size and settings are reserved but do nothing until W6
+  and W8. Not yet remappable from settings.
 - Clipboard: `ClipboardProvider` in Neoplex.Core, Win32 clipboard in the
   app, CRLF on copy, either ending on paste, register type kept in a
   private format. With no Neoplex attached, `clipboard.lua` falls back

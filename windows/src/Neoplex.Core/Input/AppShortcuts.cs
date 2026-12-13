@@ -11,6 +11,8 @@ public enum AppCommand
     TextSmaller,
     TextReset,
     Settings,
+    /// <summary>Hides or shows the tabs and title bar, leaving only the editing surface.</summary>
+    ToggleChrome,
     /// <summary>A Windows-key chord. Windows itself handles these; the app does nothing.</summary>
     System,
 }
@@ -34,6 +36,7 @@ public sealed class AppShortcuts(IReadOnlyDictionary<int, AppCommand> ctrlShift)
         [0x6D] = AppCommand.TextSmaller, // VK_SUBTRACT, numpad -
         ['0'] = AppCommand.TextReset,
         [0xBC] = AppCommand.Settings,    // VK_OEM_COMMA
+        ['F'] = AppCommand.ToggleChrome,
     });
 
     private readonly FrozenDictionary<int, AppCommand> _ctrlShift = ctrlShift.ToFrozenDictionary();

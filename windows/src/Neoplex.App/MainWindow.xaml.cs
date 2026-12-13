@@ -465,6 +465,19 @@ public sealed partial class MainWindow : Window
 
     // MARK: App shortcuts
 
+    /// <summary>
+    /// Hides the tabs and Windows' title bar, or brings them back. The border
+    /// stays, so the window can still be resized and snapped.
+    /// </summary>
+    private void ToggleChrome()
+    {
+        bool hide = Tabs.Visibility == Visibility.Visible;
+        Tabs.Visibility = hide ? Visibility.Collapsed : Visibility.Visible;
+        Surface.CornerRadius = hide ? new CornerRadius(0) : new CornerRadius(8, 8, 0, 0);
+        if (AppWindow.Presenter is OverlappedPresenter presenter) presenter.SetBorderAndTitleBar(true, !hide);
+        Selected?.FocusInput();
+    }
+
     private void Run(AppCommand command)
     {
         switch (command)
@@ -479,6 +492,9 @@ public sealed partial class MainWindow : Window
                     _closeAnyway = true;
                     Close();
                 }
+                break;
+            case AppCommand.ToggleChrome:
+                ToggleChrome();
                 break;
             case AppCommand.System:
                 break;

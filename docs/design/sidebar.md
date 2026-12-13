@@ -70,7 +70,7 @@ in the sidebar), but uses only what a Neovim server can tell a client.
 | Field | Source | Constraint |
 |-------|--------|------------|
 | Servers | `serverlist({info = true})`, else the socket scan in `ServerDiscovery` | exists (M4b) |
-| cwd | `getcwd(-1, -1)` in the probe | global cwd decides the group; `:tcd` ignored |
+| cwd | `getcwd(-1, -1)` in the connect snapshot, then `DirChanged` | global cwd decides the group; `:tcd` ignored |
 | Repo | `jj workspace root` / `.jj/repo`, else `git rev-parse --show-toplevel --git-common-dir`, run by Neoplex and cached | the common dir is the repo's identity; colocated repos count as jj |
 | Worktree label | `jj workspace list`, `git worktree list --porcelain` | "worker" is a configurable path/branch heuristic |
 | Ref | `git symbolic-ref --short HEAD`; jj bookmarks on `@`, else change id | refreshed on FSEvents, not a timer; see [cwd and VCS](vcs-cwd.md) |
@@ -81,11 +81,19 @@ in the sidebar), but uses only what a Neovim server can tell a client.
 | Order | `v:useractive` | stable order inside a repo |
 | Stopped | Neoplex recents (M14) | — |
 
-**Push for this window, poll the rest.** The attached server pushes over
-its UI channel (`rpcnotify` from neoplex.nvim). Other servers are probed
-every few seconds while the sidebar is visible, with one `nvim_exec_lua`
-returning cwd, channels and states. Later the plugin can `sockconnect`
-back to Neoplex and push.
+**Push from every connected server, no poll.** A window can be connected
+to several servers, and pushing only needs an open RPC channel, not a UI
+attach. On connect, Neoplex sends one `nvim_exec_lua` that installs its
+autocommands (`TermRequest`, `TermOpen`/`TermClose`, `DirChanged`) and
+returns a snapshot: cwd, channels, and the last state each handler saved
+in `b:` variables. From then on the server pushes changes with
+`rpcnotify`. A reconnect is treated as a first connect: reinstall, take a
+new snapshot, since anything pushed while the connection was down is lost.
+
+Servers Neoplex has discovered but is not connected to show only what
+discovery gives (socket, and cwd if `serverlist({info = true})` has it),
+with no live state. Later the plugin (M12) can `sockconnect` back to
+Neoplex and push from startup.
 
 ## Interactions
 
@@ -116,4 +124,6 @@ setting, off under Reduce Motion.
   server" from the workspaces draft: the concept does both (switch, or
   focus the window that already has it). Confirm.
 - Which "worker" layouts to recognise out of the box.
-- Poll interval and cost with many servers.
+- Should Neoplex open a plain RPC connection (no UI attach) to every
+  discovered server so they all show live state, or only to ones the user
+  opened? Cost with many servers.

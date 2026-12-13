@@ -24,12 +24,13 @@ leaves nvim.
 
 ## A. Nothing in the user's config
 
-### 1. Neoplex injects the handler at attach
+### 1. Neoplex injects the handler on connect
 
-After `nvim_ui_attach`, Neoplex sends one `nvim_exec_lua` that creates an
-augroup (`clear = true`, so re-running is harmless) with a `TermRequest`
-handler that pushes to Neoplex's channel. Re-run on every reattach
-(`:restart`, `:connect`). Zero user config for the attached server, and
+When Neoplex connects to a server (a window can be connected to several),
+it sends one `nvim_exec_lua` that creates an augroup (`clear = true`, so
+re-running is harmless) with a `TermRequest` handler that pushes to
+Neoplex's channel. Pushing needs only the RPC channel, not a UI attach.
+Re-run on every reconnect (`:restart`, `:connect`). Zero user config, and
 the Lua is versioned with Neoplex.
 
 ```lua
@@ -40,15 +41,15 @@ vim.api.nvim_create_autocmd('TermRequest', { group = g, callback = function(ev)
   local seq = type(ev.data) == 'table' and ev.data.sequence or ev.data
   if seq:match('^\027%]9;4;') or seq:match('^\027%]7501;')
      or seq:match('^\027%]777;') or seq:match('^\027%]133;') then
-    vim.b[ev.buf].neoplex_osc = seq                 -- for polling (idea 6)
+    vim.b[ev.buf].neoplex_osc = seq                 -- for the snapshot (idea 6)
     pcall(vim.rpcnotify, chan, 'neoplex_osc', ev.buf, seq)
   end
 end })
 ```
 
-**Gap:** servers Neoplex is not attached to. Inject the same handler on the
-sidebar probe's first contact (it already runs `nvim_exec_lua`); anything
-printed before that is lost.
+**Gap:** servers Neoplex is not connected to get no handler and show no
+live state. Anything printed before the handler is installed is lost,
+apart from what the snapshot (idea 6) can recover.
 
 ### 2. What nvim tracks anyway
 
@@ -85,13 +86,16 @@ parses the raw bytes with one OSC parser. Works through `--remote-ui`.
 Downsides: untyped, and no buffer id unless one is encoded in. Check
 whether `sequence` still includes its terminator.
 
-### 6. State in buffer variables, polled
+### 6. State in buffer variables, read on connect
 
-The handler only sets `b:neoplex_status = { state, percent, msg, t }`.
-The sidebar's periodic probe already walks channels and reads it in the
-same call. This covers servers that are not attached with no push path,
-matching the sidebar's "push for this window, poll the rest". Combine
-with 1 or 4.
+The handler also sets `b:neoplex_status = { state, percent, msg, t }`.
+Push only reports changes, so a build already running when Neoplex
+connects would show nothing until its next update. The `nvim_exec_lua`
+that installs the handler reads these variables back in the same call
+as a snapshot, and again after every reconnect, since pushes are lost
+while the connection is down. One read per connect, no timer. Combine
+with 1 or 4: with 4 the variables are set from startup, so the snapshot
+covers everything since the server started.
 
 ### 7. `iconstring` as a side channel (hack)
 
@@ -144,17 +148,21 @@ rely on OSC 133 from shell integration for every command.
   queries) may never fire `TermRequest`.
 - BEL in a terminal buffer fires no autocmd, so bell-only agent
   notifications are lost.
-- Anything printed before a handler is installed is lost (favours 4 over 1).
+- Anything printed before a handler is installed is lost, except the
+  latest state if 4 is in use (favours 4 over 1).
+- Servers Neoplex is not connected to show no live state.
 - Progress bars can emit dozens of OSC 9;4 a second. Throttle in Lua
   before `rpcnotify`.
 
 ## Recommendation
 
-**1 + 6:** Neoplex injects the handler at attach and on first probe, and
-the handler both pushes and stores state in `b:` variables for the poll.
-Zero config, and it fits the sidebar's existing probe. Publish the same
-snippet as an optional `init.lua` block (4) for people who want it live
-from server start. Normalise OSC 9;4, 7501, 777 and 133 into the
+**1 + 6, push only:** Neoplex injects the handler on every connect and
+reconnect, and reads the `b:` variables back in the same call as a
+snapshot. After that the handler pushes every change with `rpcnotify`.
+No polling: only changes that happen while connected are reported live.
+Zero config. Publish the same snippet as an optional `init.lua` block (4)
+for people who want state recorded from server start, so the snapshot
+covers what happened before Neoplex connected. Normalise OSC 9;4, 7501, 777 and 133 into the
 sidebar's five states, and put 9 on M12's list.
 
 ## Open questions
@@ -162,7 +170,8 @@ sidebar's five states, and put 9 on M12's list.
 - Exact `TermRequest` payload across 0.11–0.13: terminator included?
   Which OSCs are swallowed by libvterm?
 - Does `rpcnotify(0, …)` reach a UI channel with no subscription in 0.13?
-- Inject into every discovered server, or only ones the user opened from
-  Neoplex?
+- Connect (RPC only, no UI attach) and inject into every discovered
+  server, or only ones the user opened from Neoplex? See the
+  [sidebar](sidebar.md#data-sources-neovim-constraints).
 - Should Neoplex also speak OSC 7501 outward (e.g. via `nvim_ui_send` from
   the TUI side) so a `--remote-ui` terminal shows the same state?

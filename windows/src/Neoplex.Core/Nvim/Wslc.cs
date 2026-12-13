@@ -143,6 +143,78 @@ public static class Wslc
         return null;
     }
 
+    /// <summary>A container from <c>wslc container list</c>.</summary>
+    public sealed record ContainerInfo(string Name, bool Running);
+
+    /// <summary>Every container, running or stopped, running ones first, each group by name.</summary>
+    public static async Task<List<ContainerInfo>> ListContainersAsync()
+    {
+        var start = NewStartInfo();
+        foreach (var a in new[] { "container", "list", "--all", "--format", "json" }) start.ArgumentList.Add(a);
+        var (code, output, _) = await RunAsync(start, StartTimeout, default);
+        return code == 0 ? ParseContainerList(output) : [];
+    }
+
+    /// <summary>Reads <c>wslc container list --format json</c>: one JSON object per line, or one array.</summary>
+    public static List<ContainerInfo> ParseContainerList(string json)
+    {
+        var containers = new List<ContainerInfo>();
+        void Add(System.Text.Json.JsonElement e)
+        {
+            if (e.ValueKind != System.Text.Json.JsonValueKind.Object) return;
+            if (!e.TryGetProperty("Names", out var names) || names.GetString() is not { Length: > 0 } name) return;
+            var state = e.TryGetProperty("State", out var s) ? s.GetString() : null;
+            // Names can hold several, comma-separated; the first is the one to use.
+            containers.Add(new ContainerInfo(name.Split(',')[0].Trim().TrimStart('/'), string.Equals(state, "running", StringComparison.OrdinalIgnoreCase)));
+        }
+        var trimmed = json.Trim();
+        var lines = trimmed.StartsWith('[') ? [trimmed] : trimmed.Split('\n');
+        foreach (var line in lines)
+        {
+            if (line.Trim().Length == 0) continue;
+            try
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(line);
+                if (doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Array)
+                    foreach (var e in doc.RootElement.EnumerateArray()) Add(e);
+                else Add(doc.RootElement);
+            }
+            catch (System.Text.Json.JsonException) { }
+        }
+        return [.. containers.OrderBy(c => !c.Running).ThenBy(c => c.Name, StringComparer.OrdinalIgnoreCase)];
+    }
+
+    private static readonly ConcurrentDictionary<string, string> Homes = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The container user's home folder, asked once per container. Null if the container doesn't answer.</summary>
+    public static async Task<string?> HomeAsync(string container)
+    {
+        if (Homes.TryGetValue(container, out var home)) return home;
+        var (code, output, _) = await RunAsync(ExecStartInfo(container, ["sh", "-c", "printf %s \"$HOME\""]), TimeSpan.FromSeconds(5), default);
+        if (code != 0 || output.Trim() is not { Length: > 0 } found) return null;
+        return Homes[container] = found.Trim();
+    }
+
+    /// <summary>
+    /// The folders directly inside <paramref name="directory"/> in a running
+    /// container, as full paths sorted by name; null when it isn't a folder or
+    /// the container doesn't answer. Used to complete the folder box.
+    /// </summary>
+    public static async Task<List<string>?> DirectoriesAsync(string container, string directory, CancellationToken cancel = default)
+    {
+        const string script = "[ -d \"$1\" ] || exit 3; find \"$1\" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort | head -n 500";
+        try
+        {
+            var (code, output, _) = await RunAsync(ExecStartInfo(container, ["sh", "-c", script, "sh", directory]), TimeSpan.FromSeconds(5), cancel);
+            if (code != 0) return null;
+            return [.. output.Split('\n').Select(l => l.TrimEnd('\r')).Where(l => l.Length > 0)];
+        }
+        catch (WslcException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>
     /// A wslc.exe start info that runs nvim with <paramref name="arguments"/>
     /// in <paramref name="container"/>, in <paramref name="directory"/> (a

@@ -240,6 +240,17 @@ after a restart. Not needed at first, because step 2 already covers it.
 
 ## 3. New server wizard
 
+> **First pass built (2026-12-12) as one dialog, not three steps**
+> (`ServerPopover` in a `ContentDialog`), opened by **Create…** in the + menu. The menu keeps
+> New nvim and New nvim in the container, then Create…, Recent ▸ and
+> Connect. The form has Where (Windows, or each wslc container with its
+> state), Folder (completion on Windows and, for a running container,
+> through `wslc exec`; Browse… on Windows; `~` is the home folder) and
+> Start. Recent servers live in
+> `%LOCALAPPDATA%\Neoplex\recent.json` until `state.json` exists. The
+> folder is checked before starting. Not yet: repo detection and the
+> worktree step, and the nvim.exe version next to Windows.
+
 The + menu becomes:
 
 ```

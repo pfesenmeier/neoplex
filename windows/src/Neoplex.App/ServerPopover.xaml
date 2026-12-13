@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    The Create… form from the + menu: start nvim on Windows or in a WSL
+    container, in a folder. Shown in a ContentDialog, which supplies the
+    title and the Start and Cancel buttons.
+-->
+<UserControl
+    x:Class="Neoplex.App.ServerPopover"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <StackPanel Width="420" Spacing="12">
+        <ComboBox x:Name="Destination" Header="Where" HorizontalAlignment="Stretch" />
+
+        <Grid ColumnSpacing="6">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <AutoSuggestBox x:Name="FolderBox" Header="Folder" PlaceholderText="~" />
+            <Button
+                x:Name="BrowseButton"
+                Grid.Column="1"
+                VerticalAlignment="Bottom"
+                Height="32"
+                ToolTipService.ToolTip="Browse for a folder">
+                <FontIcon Glyph="&#xE8DA;" FontSize="14" />
+            </Button>
+        </Grid>
+
+        <TextBlock
+            x:Name="FolderError"
+            Visibility="Collapsed"
+            TextWrapping="Wrap"
+            Foreground="{ThemeResource SystemFillColorCriticalBrush}" />
+
+        <TextBlock
+            x:Name="Summary"
+            TextTrimming="CharacterEllipsis"
+            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+    </StackPanel>
+</UserControl>

@@ -299,45 +299,58 @@ public sealed partial class MainWindow : Window
             Tabs.SelectedItem = item;
     }
 
-    // MARK: The + popover
+    // MARK: The + menu
 
     private bool _newTabMenuOpen;
+    /// <summary>The Create… dialog is open.</summary>
+    private bool _createOpen;
 
     /// <summary>
-    /// +: start nvim here or in the container, or connect to
-    /// a running server, in a new tab. A server already open in a tab is
-    /// selected instead of opened twice.
+    /// +: a menu to start nvim here or in the container, open the Create…
+    /// form, start a recent server again, or connect to a running server, in a
+    /// new tab. A server already open in a tab is selected instead of opened twice.
     /// </summary>
     private async void ShowNewTabMenu()
     {
-        if (_newTabMenuOpen) return;
+        if (_newTabMenuOpen || _createOpen) return;
         _newTabMenuOpen = true;
         try
         {
+            var recent = RecentServers.Load();
             var menu = new MenuFlyout();
-            menu.Items.Add(NewItem("New nvim", "", _args with { Server = null, Container = null, Files = [] }));
+            menu.Items.Add(NewItem("New nvim", "\uE756", _args with { Server = null, Container = null, Folder = null, Files = [] })); // CommandPrompt
             if (Wslc.Executable is not null)
             {
                 var container = _args.Container ?? Wslc.DefaultContainer;
-                menu.Items.Add(NewItem($"New nvim in {container}", "", _args with { Server = null, Container = container, Files = [] }));
+                menu.Items.Add(NewItem($"New nvim in {container}", "\uE7F4", _args with { Server = null, Container = container, Folder = null, Files = [] })); // TVMonitor
             }
+            var create = new MenuFlyoutItem { Text = "Create…", Icon = new FontIcon { Glyph = "\uE8F4" } }; // NewFolder
+            create.Click += (_, _) => ShowCreateForm(recent);
+            menu.Items.Add(create);
+
+            if (recent.Items.Count > 0)
+            {
+                var sub = new MenuFlyoutSubItem { Text = "Recent", Icon = new FontIcon { Glyph = "\uE81C" } }; // History
+                foreach (var spec in recent.Items.Take(10))
+                {
+                    var item = new MenuFlyoutItem
+                    {
+                        Text = FolderPath.Name(spec.Folder),
+                        KeyboardAcceleratorTextOverride = spec.Container ?? "Windows",
+                    };
+                    ToolTipService.SetToolTip(item, $"{spec.Folder}\n{spec.Container ?? "Windows"}");
+                    item.Click += (_, _) => StartServer(recent, spec);
+                    sub.Items.Add(item);
+                }
+                menu.Items.Add(sub);
+            }
+
             menu.Items.Add(new MenuFlyoutSeparator());
             menu.Items.Add(new MenuFlyoutItem { Text = "Connect", IsEnabled = false });
             var servers = await ServerDiscovery.ListAsync(Selected?.CurrentClient);
-            var open = Views.Where(v => v.Address is not null).ToDictionary(v => v.Address!, StringComparer.OrdinalIgnoreCase);
-            ServerMenu.AddServers(menu.Items, servers, checkedAddress: null, address =>
-            {
-                if (open.TryGetValue(address, out var view) && ItemFor(view) is { } item)
-                {
-                    Tabs.SelectedItem = item;
-                    return;
-                }
-                Log.Write("new tab: connect " + address);
-                AddTab(_args with { Server = address, Container = null, Files = [] });
-            });
-            menu.Closed += (_, _) => Selected?.FocusInput();
-            if (FindByName(Tabs, "AddButton") is { } add) menu.ShowAt(add);
-            else menu.ShowAt(Tabs);
+            ServerMenu.AddServers(menu.Items, servers, checkedAddress: null, Connect);
+            menu.Closed += (_, _) => { if (!_createOpen) Selected?.FocusInput(); };
+            ShowUnderAddButton(menu);
         }
         catch (Exception e)
         {
@@ -354,6 +367,82 @@ public sealed partial class MainWindow : Window
         var item = new MenuFlyoutItem { Text = text, Icon = new FontIcon { Glyph = glyph } };
         item.Click += (_, _) => AddTab(args);
         return item;
+    }
+
+    private void Connect(string address)
+    {
+        if (Views.FirstOrDefault(v => SameServer(v.Address, address)) is { } open && ItemFor(open) is { } item)
+        {
+            Tabs.SelectedItem = item;
+            return;
+        }
+        Log.Write("new tab: connect " + address);
+        AddTab(_args with { Server = address, Container = null, Folder = null, Files = [] });
+    }
+
+    private void StartServer(RecentServers recent, ServerSpec spec)
+    {
+        recent.Add(spec);
+        Log.Write($"new tab: start in {spec.Container ?? "Windows"} at {spec.Folder}");
+        AddTab(_args with { Server = null, Container = spec.Container, Folder = spec.Folder, Files = [] });
+    }
+
+    /// <summary>
+    /// Create…: a dialog, centered over the dimmed window, to pick where nvim
+    /// runs and in which folder (see <see cref="ServerPopover"/>). Start checks
+    /// the folder first and keeps the dialog open with the reason if it's wrong.
+    /// </summary>
+    private async void ShowCreateForm(RecentServers recent)
+    {
+        if (_createOpen) return;
+        _createOpen = true;
+        try
+        {
+            var form = new ServerPopover(recent, AppWindow.Id, _args.Container);
+            var dialog = new ContentDialog
+            {
+                XamlRoot = Root.XamlRoot,
+                // Follow the chrome's light or dark look, which comes from nvim's background.
+                RequestedTheme = Root.RequestedTheme,
+                Title = "New server",
+                Content = form,
+                PrimaryButtonText = "Start",
+                CloseButtonText = "Cancel",
+                DefaultButton = ContentDialogButton.Primary,
+            };
+            ServerSpec? chosen = null;
+            dialog.PrimaryButtonClick += async (_, e) =>
+            {
+                var deferral = e.GetDeferral();
+                chosen = await form.ResolveAsync();
+                e.Cancel = chosen is null;
+                deferral.Complete();
+            };
+            // Enter in the folder box starts too.
+            form.SubmitRequested += async () =>
+            {
+                if (await form.ResolveAsync() is not { } spec) return;
+                chosen = spec;
+                dialog.Hide();
+            };
+            await dialog.ShowAsync();
+            if (chosen is { } start) StartServer(recent, start);
+        }
+        catch (Exception e)
+        {
+            Log.Write("create dialog failed: " + e.Message);
+        }
+        finally
+        {
+            _createOpen = false;
+            Selected?.FocusInput();
+        }
+    }
+
+    private void ShowUnderAddButton(Microsoft.UI.Xaml.Controls.Primitives.FlyoutBase flyout)
+    {
+        if (FindByName(Tabs, "AddButton") is { } add) flyout.ShowAt(add);
+        else flyout.ShowAt(Tabs);
     }
 
     private static FrameworkElement? FindByName(DependencyObject parent, string name)

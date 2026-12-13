@@ -254,6 +254,8 @@ public sealed partial class EditorView : UserControl, IDisposable
             Server = _args.Server,
             // With --server, --container only says which container that server is in.
             Container = _args.Container,
+            // A Windows path for nvim.exe, a container path in a container.
+            WorkingDirectory = _args.Server is null ? _args.Folder : null,
             PathPrefix = pathPrefix,
             // As given: in a container they are container paths, and Windows ones are dropped with a message.
             Files = _args.Server is not null ? Array.Empty<string>() : _args.Files,

@@ -293,20 +293,27 @@ look like it belongs.
 
 What to take from it:
 
-- **Title bar with tabs.** The tab strip sits in the title bar, on the
-  Mica backdrop, with a **+** button after the last tab and Windows' own
-  caption buttons on the right. The selected tab joins the content
-  surface below it, as in Notepad (the WinUI `TabView` look). These are
-  nvim's tabpages (M11, hard requirement 2). The vertical tab bar the
-  hard requirement also asks for has no Notepad counterpart; style it as
-  a Fluent pane on the left with the same tab items, like Edge's vertical
-  tabs.
+- **Title bar with server tabs.** The tab strip sits in the title bar,
+  on the Mica backdrop, with a **+** button after the last tab and
+  Windows' own caption buttons on the right. The selected tab joins the
+  content surface below it, as in Notepad (the WinUI `TabView` look).
+  **Each tab is a connected nvim server** (decided 2026-12-12, WQ22),
+  labelled with the server's name and its host (local, a container, later
+  SSH). **+** opens the server switcher as a popover (hard requirement
+  3): connect to a server from discovery or an SSH host, or create a new
+  one, locally or in a container. **X** disconnects: it detaches from a
+  server the window didn't start, and for one it started asks Detach or
+  Quit, with Detach the default. `:connect` inside a tab moves that tab
+  to the new server; `:restart` keeps the tab.
+- **Vertical tabpage bar.** nvim's tabpages (M11, hard requirement 2)
+  are a vertical bar on the left of the editing surface, styled like
+  Edge's vertical tabs: a Fluent pane of tab items with an icon and a
+  title, a new-tab button, and a collapse to icons only. It shows the
+  tabpages of the selected server tab.
 - **Menu bar row.** Under the tabs, Notepad's compact File, Edit, View
   menu bar, with a settings gear at the far right. Items run nvim
   commands (`:w`, `:e`, `<Cmd>…`) rather than doing anything themselves,
-  and the row can be hidden (open question WQ13). The server switcher
-  lives at the right end of this row, next to the gear, as a dropdown
-  showing the current server and its host (hard requirement 3).
+  and the row can be hidden (open question WQ13).
 - **Editing surface.** The grid sits on an opaque layer above the Mica
   backdrop, with rounded top corners where it meets the tab strip, as
   Notepad's text area does. Only the chrome shows Mica. This also keeps
@@ -399,8 +406,8 @@ layer, one security model and one rule:
 **A web view is a different renderer for an nvim window, never a
 second editor.** Each one sits over the area of an nvim window whose
 buffer stands for it, so splits, tabs, `:close`, `:only`, `<C-w>`
-motions, sessions and `:restart` keep working, and the tab bar still
-shows nvim's tabpages (hard requirement 2). Neoplex learns where each
+motions, sessions and `:restart` keep working, and the vertical tab bar
+still shows nvim's tabpages (hard requirement 2). Neoplex learns where each
 window is from `win_pos` and `win_float_pos` (`ext_multigrid`, W9),
 draws the web view in that rectangle, and draws nothing from the
 window's own grid underneath. Floats, the popup menu and the cmdline
@@ -609,7 +616,7 @@ the same `neoplex.nvim`.
   explicit Text Services Framework work: `CoreTextEditContext` if the
   Windows App SDK supports it for desktop windows by then, otherwise TSF
   over COM. This is the largest unknown; spike it first (W3).
-- **Title bar.** `ExtendsContentIntoTitleBar` with the tab bar in the
+- **Title bar.** `ExtendsContentIntoTitleBar` with the server tabs in the
   caption area, `InputNonClientPointerSource` for drag regions, and
   Windows' own caption buttons (so snap layouts on hover keep working).
   Laid out like Notepad's title bar (see Look and feel).
@@ -969,7 +976,9 @@ design to read first. *Exit:* the M7 exit test, plus no tearing or
 stale pixels while resizing.
 
 **W8. Window polish (M).** The Notepad look from
-`docs/design/notepad.md`: Mica behind the title bar and menu row, the
+`docs/design/notepad.md`: Mica behind the title bar and menu row, server
+tabs in the title bar (one `NvimSession` and grid per tab, **+** as the
+switcher popover, **X** to detach; WQ22), the
 opaque editing surface with its rounded top corners, the menu bar row
 with the gear, the Notepad-style status bar with fixed default segments
 (the pluggable version comes in W12), light and dark chrome from nvim's
@@ -982,8 +991,8 @@ it for an inbox app.
 ### Phase WD: native UI
 
 **W9–W12.** Multigrid, smooth scrolling, pane chrome, `ext_popupmenu`,
-`ext_cmdline`, `ext_messages`, the tab bar in the title bar (Notepad's
-tabs, plus the vertical variant), the status bar in Notepad's style
+`ext_cmdline`, `ext_messages`, nvim's tabpages in the vertical bar on
+the left (Edge's vertical tabs; the title bar holds server tabs, W8), the status bar in Notepad's style
 with segments from `neoplex.nvim`, and pane chrome restyled with Fluent
 tokens (Notepad has no splits, so Rex's pane ideas carry over in
 Windows colors, corners and type). Each is a port of a finished Mac milestone with
@@ -1094,3 +1103,4 @@ work there as in the grid.
 | WQ19 | WebView2 profile and privacy | W15 | One persistent profile per Windows user; an InPrivate window option; no sync with Edge's profile. |
 | WQ20 | `localhost` URLs from an SSH server | W15, after the Ssh host | Offer to forward the port through Neoplex's Ssh host and rewrite the URL; never forward without asking. |
 | WQ21 | A WSL container (`wslc`) as the Linux host? | W5 | **Decided 2026-12-12: yes, and the only Linux host** (it replaces the WSL distro host, WQ10). Design in [wslc.md](wslc.md): one user-owned container reached through `wslc exec -i`. **Tested 2026-12-12 (C1–C7):** a running container keeps the session up, `wslc exec -i` is binary-safe, and the relay works. Run `wslc.exe`, not the API: the API can't join the CLI's session, and an API session dies with the app. Projects go in a volume, since Windows bind mounts are as slow as `/mnt/c`. A stopped session or container comes back on the next `wslc` call or `wslc container start`. Left: whether anything starts the session after a real reboot. |
+| WQ22 | What do the title-bar tabs show? | W8 | **Decided 2026-12-12: connected servers.** Each tab holds its own `NvimSession` and grid, so one window can hold several servers (the Mac's one session per window, #6, doesn't carry over). Background tabs stay attached at the window's size, so switching is instant. **+** opens the server switcher as a popover (connect or create); **X** detaches, or asks Detach or Quit for a server the window started. nvim's tabpages move to a vertical bar on the left, styled like Edge's vertical tabs. |

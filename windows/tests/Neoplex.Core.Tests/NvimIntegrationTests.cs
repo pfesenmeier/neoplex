@@ -52,6 +52,111 @@ public class NvimIntegrationTests
         Assert.Equal(new Disconnect.Exited(0), await closed.Task);
     }
 
+    /// <summary>
+    /// identity.lua reads a git main checkout and worktree, and a jj repo and
+    /// second workspace when jj is on PATH; a :cd sends the new identity.
+    /// </summary>
+    [Fact]
+    public async Task ReportsTheRepoAndWorktree()
+    {
+        var nvim = NvimLocator.Find();
+        Assert.SkipWhen(nvim is null, "no nvim on PATH");
+        Assert.SkipWhen(Which("git") is null, "no git on PATH");
+
+        var dir = Directory.CreateTempSubdirectory("neoplex-identity-");
+        try
+        {
+            var main = Path.Combine(dir.FullName, "proj");
+            Directory.CreateDirectory(main);
+            Run("git", main, "init", "-q", "-b", "trunk");
+            Run("git", main, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x");
+            Run("git", main, "worktree", "add", "-q", "-b", "feat", Path.Combine(dir.FullName, "proj.feat"));
+            Directory.CreateDirectory(Path.Combine(main, "sub"));
+
+            var checkout = await IdentityAt(nvim!, Path.Combine(main, "sub"));
+            Assert.Equal(("git", "proj", null, "trunk"), (checkout.Vcs, checkout.Repo, checkout.Worktree, checkout.Ref));
+            Assert.True(ServerIdentity.SamePath(main, checkout.Root!), checkout.Root);
+            Assert.Equal("proj", checkout.Name);
+
+            var worktree = await IdentityAt(nvim!, Path.Combine(dir.FullName, "proj.feat"));
+            Assert.Equal(("git", "proj", "proj.feat", "feat"), (worktree.Vcs, worktree.Repo, worktree.Worktree, worktree.Ref));
+
+            var outside = await IdentityAt(nvim!, dir.FullName);
+            Assert.Null(outside.Root);
+            Assert.Equal(dir.Name, outside.Name);
+
+            if (Which("jj") is not null)
+            {
+                var jjMain = Path.Combine(dir.FullName, "jjr");
+                Directory.CreateDirectory(jjMain);
+                Run("jj", jjMain, "git", "init");
+                Run("jj", jjMain, "workspace", "add", Path.Combine(dir.FullName, "jjr.ws"));
+                var jj = await IdentityAt(nvim!, jjMain);
+                Assert.Equal(("jj", "jjr", null), (jj.Vcs, jj.Repo, jj.Worktree));
+                var workspace = await IdentityAt(nvim!, Path.Combine(dir.FullName, "jjr.ws"));
+                Assert.Equal(("jj", "jjr", "jjr.ws"), (workspace.Vcs, workspace.Repo, workspace.Worktree));
+            }
+
+            // A :cd sends the new identity.
+            using var client = new NvimClient(new NvimClient.Options
+            {
+                Executable = nvim,
+                ExtraArguments = ["--clean", "-n"],
+                AllowOlderNvim = true,
+                WorkingDirectory = dir.FullName,
+            });
+            var changed = new TaskCompletionSource<ServerIdentity>();
+            client.IdentityChanged += i => changed.TrySetResult(i);
+            await client.StartAsync();
+            Assert.Null(client.Identity!.Repo);
+            client.Command("cd " + Path.Combine(dir.FullName, "proj.feat").Replace('\\', '/'));
+            var moved = await changed.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+            Assert.Equal("proj · proj.feat", moved.Name);
+            Assert.Same(moved, client.Identity);
+            client.Terminate();
+        }
+        finally
+        {
+            try { dir.Delete(recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    private static async Task<ServerIdentity> IdentityAt(string nvim, string folder)
+    {
+        using var client = new NvimClient(new NvimClient.Options
+        {
+            Executable = nvim,
+            ExtraArguments = ["--clean", "-n"],
+            AllowOlderNvim = true,
+            WorkingDirectory = folder,
+        });
+        await client.StartAsync();
+        var identity = client.Identity;
+        client.Terminate();
+        return identity ?? throw new InvalidOperationException("no identity at " + folder);
+    }
+
+    private static string? Which(string tool) =>
+        (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator)
+            .SelectMany(d => new[] { Path.Combine(d, tool + ".exe"), Path.Combine(d, tool) })
+            .FirstOrDefault(File.Exists);
+
+    private static void Run(string tool, string folder, params string[] args)
+    {
+        var start = new System.Diagnostics.ProcessStartInfo(tool)
+        {
+            WorkingDirectory = folder,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        foreach (var a in args) start.ArgumentList.Add(a);
+        using var process = System.Diagnostics.Process.Start(start)!;
+        var errors = process.StandardError.ReadToEndAsync();
+        process.StandardOutput.ReadToEnd();
+        process.WaitForExit();
+        Assert.True(process.ExitCode == 0, $"{tool} {string.Join(' ', args)}: {errors.Result}");
+    }
+
     /// <summary>Dropped files are edited with :drop, even with awkward names.</summary>
     [Fact]
     public async Task OpenEditsTheFiles()

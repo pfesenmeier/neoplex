@@ -1042,6 +1042,11 @@ In order:
    one.
 
 The quit, resume and worktree location settings come with W13a.
+Status 2026-12-12: step 1 first pass done. `identity.lua` runs in the
+probe and at attach, with a `DirChanged` autocmd that sends
+`neoplex.identity`; tabs, tooltips, the window title and the grouped +
+menu use it. Not yet checked by eye in the app.
+
 *Exit:* two worktrees of one repo, one native and one in the container,
 show as `neoplex` and `neoplex · <name>` grouped under `neoplex` in the
 + menu; quitting and relaunching brings both tabs back attached; after

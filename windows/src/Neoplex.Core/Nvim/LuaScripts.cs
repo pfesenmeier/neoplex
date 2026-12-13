@@ -10,6 +10,7 @@ public static class LuaScripts
 {
     public static string Attach => Source("attach");
     public static string Clipboard => Source("clipboard");
+    public static string Identity => Source("identity");
     public static string Open => Source("open");
     public static string ScreenLayout => Source("screen_layout");
     public static string ServerList => Source("server_list");

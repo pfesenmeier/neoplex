@@ -7,9 +7,13 @@ namespace Neoplex.Core.Nvim;
 /// <param name="Address">What :connect takes: a pipe, host:port, or ssh://host.</param>
 /// <param name="Active"><c>v:useractive</c>: nanoseconds since the epoch of the last key a UI sent, or 0 for none yet.</param>
 /// <param name="IsCurrent">The server this window is attached to.</param>
-public sealed record KnownServer(string Address, int? Pid = null, long Active = 0, bool IsCurrent = false)
+/// <param name="Identity">Its cwd and repo, when a probe got an answer.</param>
+public sealed record KnownServer(string Address, int? Pid = null, long Active = 0, bool IsCurrent = false, ServerIdentity? Identity = null)
 {
     public bool IsSsh => Address.StartsWith("ssh://", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Where it runs: a container's name, or null for this machine.</summary>
+    public string? Host => NvimAddress.Parse(Address) is NvimAddress.Wslc w ? w.Container : null;
 
     /// <summary>A short label: the pipe's name, or the SSH address.</summary>
     public string Name => IsSsh ? Address : NvimAddress.Parse(Address).Name;
@@ -36,7 +40,9 @@ public static class ServerDiscovery
                 var scan = client.Info is { IsLocal: true } ? ScanAsync() : Task.FromResult(new List<KnownServer>());
                 var result = await request;
                 var listed = Parse(result[0] ?? MsgPackValue.EmptyArray, result[1] ?? MsgPackValue.EmptyArray);
-                return Merge(listed, await scan);
+                // serverlist has no cwd, so the servers it names are probed too.
+                var probed = WithIdentities(listed);
+                return Merge(await probed, await scan);
             }
             catch (Exception e) when (e is RpcException or TimeoutException or InvalidOperationException) { }
         }
@@ -137,7 +143,26 @@ public static class ServerDiscovery
         return Sorted(found);
     }
 
-    /// <summary>Asks one server for its pid and <c>v:useractive</c>.</summary>
+    /// <summary>Probes each server that has no identity yet; one that doesn't answer stays as it was.</summary>
+    public static async Task<List<KnownServer>> WithIdentities(List<KnownServer> servers, TimeSpan? timeout = null)
+    {
+        var probes = servers.Select(async s =>
+        {
+            if (s.IsSsh || s.Identity is not null) return s;
+            try
+            {
+                var probed = await ProbeAsync(s.Address, timeout ?? TimeSpan.FromSeconds(1));
+                return probed?.Identity is { } identity ? s with { Identity = identity } : s;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Net.Sockets.SocketException or InvalidOperationException)
+            {
+                return s;
+            }
+        });
+        return [.. await Task.WhenAll(probes)];
+    }
+
+    /// <summary>Asks one server for its pid, <c>v:useractive</c> and identity (Lua/identity.lua).</summary>
     public static async Task<KnownServer?> ProbeAsync(string address, TimeSpan timeout)
     {
         Stream stream;
@@ -151,9 +176,9 @@ public static class ServerDiscovery
         try
         {
             // Disposing the connection fails the request, so a busy server can't hang the probe.
-            var answer = await rpc.RequestAsync("nvim_eval", "[getpid(), v:useractive]").WaitAsync(timeout);
-            if (answer[0]?.IntValue is not int pid) return null;
-            return new KnownServer(address, pid, answer[1]?.Int64Value ?? 0);
+            var answer = await rpc.RequestAsync("nvim_exec_lua", LuaScripts.Identity, MsgPackValue.EmptyArray).WaitAsync(timeout);
+            if (answer["pid"]?.IntValue is not int pid) return null;
+            return new KnownServer(address, pid, answer["active"]?.Int64Value ?? 0, Identity: ServerIdentity.Parse(answer));
         }
         catch (Exception e) when (e is RpcException or TimeoutException) { return null; }
     }

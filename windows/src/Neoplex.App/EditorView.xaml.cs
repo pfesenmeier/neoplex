@@ -150,19 +150,47 @@ public sealed partial class EditorView : UserControl, IDisposable
         }
     }
 
-    /// <summary>The tab's label: the host, then the server's short name once there is one.</summary>
-    public string Label
+    /// <summary>The host for a server that isn't on this machine, else null.</summary>
+    public string? RemoteHost => Host == "Local" ? null : Host;
+
+    /// <summary>Not attached yet, and not ended.</summary>
+    public bool IsStarting => !_attached && !_exited;
+
+    /// <summary>The server's cwd and repo, once attached.</summary>
+    public ServerIdentity? Identity => _session?.Current?.Identity;
+
+    /// <summary>The server's pid, once attached.</summary>
+    public int? Pid => _session?.Current?.Info?.Pid;
+
+    /// <summary>
+    /// The tab's short name: the repo and worktree, or the cwd's folder (see
+    /// <see cref="ServerIdentity.Name"/>). Without an identity, the address's name.
+    /// </summary>
+    public string ServerName
     {
         get
         {
-            if (!_attached && !_exited) return $"{Host} · starting…";
+            if (Identity is { } identity) return identity.Name;
             if (Address is not { } a) return Host;
-            var name = NvimAddress.Parse(a) switch
+            return NvimAddress.Parse(a) switch
             {
                 NvimAddress.Wslc w => Path.GetFileName(w.Path.TrimEnd('/')),
                 var parsed => parsed.Name,
             };
-            return $"{Host} · {name}";
+        }
+    }
+
+    /// <summary>The tab's label on its own; the window adds a ref or pid when two tabs would match.</summary>
+    public string Label => IsStarting ? $"{Host} · starting…" : TabLabels.Label(RemoteHost, ServerName);
+
+    /// <summary>Repo, worktree and ref; the root, and the cwd when it differs; then the host and the address.</summary>
+    public string ToolTip
+    {
+        get
+        {
+            var lines = Identity?.Details().ToList() ?? [];
+            lines.Add(Address is { } a ? $"{Host} · {a}" : Host);
+            return string.Join("\n", lines);
         }
     }
 
@@ -280,6 +308,9 @@ public sealed partial class EditorView : UserControl, IDisposable
                 Log.Write("nvim stderr: " + s.Line);
                 break;
             case NvimSession.Event.Notification:
+                break;
+            case NvimSession.Event.IdentityChanged:
+                DispatcherQueue.TryEnqueue(() => { if (!_disposed) Changed?.Invoke(this); });
                 break;
             case NvimSession.Event.Moving m:
                 Log.Write($"moving: {m.Move}");

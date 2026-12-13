@@ -145,6 +145,8 @@ public sealed class NvimClient : IDisposable
     public long? ChannelId { get; private set; }
     /// <summary>Known once StartAsync succeeded.</summary>
     public ServerInfo? Info { get; private set; }
+    /// <summary>The server's cwd and repo: read while attaching, then updated whenever its cwd changes.</summary>
+    public ServerIdentity? Identity { get; private set; }
     /// <summary>The address other clients can reach this server at, once attached.</summary>
     public string? Address => Settings.Server ?? (Info?.Servername is { } name ? Qualify(name) : null);
     /// <summary>True for an embedded child, false for a server reached by address.</summary>
@@ -166,6 +168,11 @@ public sealed class NvimClient : IDisposable
     public event Action<string>? Connect;
     /// <summary>The connection ended. Always the last event.</summary>
     public event Action<Disconnect>? Closed;
+    /// <summary><see cref="Identity"/> changed after attaching. On the reader thread.</summary>
+    public event Action<ServerIdentity>? IdentityChanged;
+
+    /// <summary>Sent from a DirChanged autocmd with the server's new identity (Lua/identity.lua).</summary>
+    public const string IdentityMethod = "neoplex.identity";
 
     /// <summary>Sent from the server's VimLeave, so a close after it is an exit and not a crash.</summary>
     public const string LeavingMethod = "neoplex.leaving";
@@ -333,6 +340,15 @@ public sealed class NvimClient : IDisposable
             var info = await _rpc.RequestAsync("nvim_exec_lua", LuaScripts.Attach, MsgPackValue.Array(ChannelId ?? 0));
             if (info[0]?.IntValue is int pid && info[1]?.StringValue is string host && info[2]?.StringValue is string name)
                 Info = new ServerInfo(pid, host, name, InContainer: _stream is ProcessStream || Settings.Container is not null);
+            try
+            {
+                var identity = await _rpc.RequestAsync("nvim_exec_lua", LuaScripts.Identity, MsgPackValue.Array(ChannelId ?? 0));
+                Identity = ServerIdentity.Parse(identity);
+            }
+            catch (RpcException.Remote)
+            {
+                // The tab falls back to the address; nothing else depends on it.
+            }
             // Before nvim_ui_attach, which is before an embedded nvim reads the
             // user's config, so a config that sets g:clipboard wins.
             if (Settings.InstallClipboard)
@@ -386,6 +402,15 @@ public sealed class NvimClient : IDisposable
                     _detachedHere = true;
                     rpc.Abandon();
                 });
+            return;
+        }
+        if (method == IdentityMethod)
+        {
+            if (args.Count > 0 && ServerIdentity.Parse(args[0]) is { } identity)
+            {
+                Identity = identity;
+                IdentityChanged?.Invoke(identity);
+            }
             return;
         }
         if (method != "redraw")

@@ -29,6 +29,8 @@ public sealed class NvimSession : IDisposable
         public sealed record Redraw(List<RedrawEvent> Batch, bool Fresh) : Event;
         public sealed record Notification(string Method, IReadOnlyList<MsgPackValue> Params) : Event;
         public sealed record Stderr(string Line) : Event;
+        /// <summary>The attached server's cwd or repo changed.</summary>
+        public sealed record IdentityChanged(ServerIdentity Identity) : Event;
         /// <summary>nvim asked this UI to move; the attach is under way.</summary>
         public sealed record Moving(Move Move) : Event;
         /// <summary>A move finished and the UI is attached to the new server.</summary>
@@ -237,6 +239,7 @@ public sealed class NvimSession : IDisposable
         });
         client.OtherNotification += (method, args) => Route(gen, () => _handler(new Event.Notification(method, args)));
         client.Stderr += line => Route(gen, () => _handler(new Event.Stderr(line)));
+        client.IdentityChanged += identity => Route(gen, () => _handler(new Event.IdentityChanged(identity)));
         // A server in a container names addresses as the container sees them; make them reachable from Windows.
         client.Restart += (reported, config) => Route(gen, () =>
         {

@@ -95,7 +95,7 @@ public sealed partial class MainWindow : Window
         var item = new TabViewItem
         {
             Tag = view,
-            Header = view.Label,
+            Header = new TabHeader(),
             IconSource = new FontIconSource { Glyph = "" }, // CommandPrompt
         };
         if (background is { } placed)
@@ -103,10 +103,42 @@ public sealed partial class MainWindow : Window
             var selected = Tabs.SelectedItem;
             Tabs.TabItems.Insert(placed.Index, item);
             if (!ReferenceEquals(Tabs.SelectedItem, selected)) Tabs.SelectedItem = selected;
-            return;
         }
-        Tabs.TabItems.Add(item);
-        Tabs.SelectedItem = item;
+        else
+        {
+            Tabs.TabItems.Add(item);
+            Tabs.SelectedItem = item;
+        }
+        RefreshLabels();
+    }
+
+    /// <summary>What each tab shows now, with any ref or pid added to tell two apart.</summary>
+    private readonly Dictionary<EditorView, string> _labels = [];
+
+    private string LabelOf(EditorView view) => _labels.TryGetValue(view, out var label) ? label : view.Label;
+
+    /// <summary>
+    /// Relabels every tab: <c>repo · worktree</c>, the host first when it
+    /// isn't local, and a ref or pid when two tabs would read the same.
+    /// </summary>
+    private void RefreshLabels()
+    {
+        var views = Views.ToList();
+        var names = TabLabels.Names(views
+            .Select(v => v.IsStarting
+                ? new TabLabels.Tab(null, v.Label)
+                : new TabLabels.Tab(v.RemoteHost, v.ServerName, v.Identity?.Ref, v.Pid))
+            .ToList());
+        _labels.Clear();
+        for (int i = 0; i < views.Count; i++)
+        {
+            var view = views[i];
+            string? host = view.IsStarting ? null : view.RemoteHost;
+            _labels[view] = TabLabels.Label(host, names[i]);
+            if (ItemFor(view) is not { } item) continue;
+            if (item.Header is TabHeader header) header.Set(host, names[i]);
+            ToolTipService.SetToolTip(item, view.ToolTip);
+        }
     }
 
     private static bool SameServer(string? a, string? b) =>
@@ -156,14 +188,9 @@ public sealed partial class MainWindow : Window
 
     private void OnViewChanged(EditorView view)
     {
-        if (ItemFor(view) is { } item)
-        {
-            item.Header = view.Label;
-            var tip = view.Address ?? view.Label;
-            if (view.Title.Length > 0) tip = $"{view.Title}\n{tip}";
-            ToolTipService.SetToolTip(item, tip);
-        }
-        if (view == Selected) ApplyLook(view);
+        // A new name can make another tab's label unique, or the same as this one.
+        RefreshLabels();
+        if (Selected is { } selected) ApplyLook(selected);
     }
 
     /// <summary>
@@ -173,7 +200,8 @@ public sealed partial class MainWindow : Window
     /// </summary>
     private void ApplyLook(EditorView view)
     {
-        Title = view.Title.Length > 0 ? view.Title : "Neoplex";
+        // nvim's titlestring when the user has set 'title'.
+        Title = view.Title.Length > 0 ? view.Title : $"{LabelOf(view)} — Neoplex";
         if (view.BackgroundColor is not { } background) return;
         _surfaceBrush.Color = background;
         double luminance = (0.2126 * background.R + 0.7152 * background.G + 0.0722 * background.B) / 255;
@@ -206,6 +234,7 @@ public sealed partial class MainWindow : Window
         }
         Editors.Children.Remove(view);
         view.Dispose();
+        RefreshLabels();
         if (Tabs.TabItems.Count == 0)
         {
             _closeAnyway = true;
@@ -233,7 +262,7 @@ public sealed partial class MainWindow : Window
             var dialog = new ContentDialog
             {
                 XamlRoot = Root.XamlRoot,
-                Title = $"Close {view.Label}?",
+                Title = $"Close {LabelOf(view)}?",
                 Content = "This tab started this nvim. Detach leaves it running, to reconnect from + later. "
                     + "Quit stops it, asking first about unsaved changes.",
                 PrimaryButtonText = "Detach",

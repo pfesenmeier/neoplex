@@ -414,5 +414,5 @@ different folder layouts. A repo can override it with a
 | WQ25 | Default location for new worktrees? (Mac #17) | **Next to the main checkout**, `<parent>/<repo>.<name>`. A pattern setting later. |
 
 ## Open questions
-| Does `jj workspace list` take a template, to get the exact workspace name? | *Verify.* Fall back to the folder name. |
+| Does `jj workspace list` take a template, to get the exact workspace name? | **Yes** (jj 0.48): `jj workspace list -T 'name ++ "\n"'`. Still to wire up, in phase 2. |
 | Is `KeyboardAcceleratorTextOverride` good enough for the menu's right-hand column? | Try it; use a custom item template if not. |

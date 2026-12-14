@@ -11,7 +11,7 @@ namespace Neoplex.App;
 public readonly record struct CellMetrics(float CellWidth, float CellHeight, float Baseline, float UnderlineY, float Thickness);
 
 /// <summary>
-/// The first renderer (W2): draws grid 1 of a snapshot with Win2D, which is
+/// The first renderer (W2): draws the grids of a snapshot with Win2D, which is
 /// Direct2D and DirectWrite underneath. Backgrounds are cell rects; text is
 /// drawn in runs of plain ASCII with one highlight, and anything else one
 /// cell at a time so wide and fallback glyphs stay on their cells.
@@ -190,55 +190,94 @@ public sealed class GridRenderer : IDisposable
     /// <summary>Top edge of a row. The height is whole device pixels, so only the padding needs snapping.</summary>
     private float Y(int row) => Snap(Padding) + row * Metrics.CellHeight;
 
+    /// <summary>Top edge of a row part way through a scroll, snapped to device pixels.</summary>
+    private float Y(double row) => Snap(Snap(Padding) + (float)(row * Metrics.CellHeight));
+
+    /// <summary>
+    /// Draws a snapshot: grid 1, then each window's grid where nvim placed it
+    /// (ext_multigrid), floats last, then the cursor. A window that is
+    /// scrolling is drawn from <paramref name="scrolls"/>.
+    /// </summary>
     /// <param name="cursorOn">False during a blink's off phase.</param>
-    public void Draw(CanvasDrawingSession ds, UiModel model, bool focused, bool cursorOn)
+    public void Draw(CanvasDrawingSession ds, UiModel model, bool focused, bool cursorOn,
+        IReadOnlyDictionary<int, ScrollAnimation>? scrolls = null)
     {
-        ds.Clear(ToColor(model.DefaultColors.Background));
-        if (!model.Grids.TryGetValue(1, out var grid)) return;
+        var background = ToColor(model.DefaultColors.Background);
+        ds.Clear(background);
+        if (!model.Grids.ContainsKey(1)) return;
         ds.TextAntialiasing = CanvasTextAntialiasing.ClearType;
-        var m = Metrics;
         _resolved.Clear();
 
-        for (int r = 0; r < grid.Height; r++)
+        foreach (var rect in model.DrawOrder())
         {
-            var row = grid.Rows[r];
-            float y = Y(r);
-
-            // Backgrounds, in runs of one highlight.
-            for (int c = 0; c < row.Length;)
+            var grid = model.Grids[rect.Grid];
+            // A window covers whatever grid 1 has under it.
+            if (rect.Grid != 1) ds.FillRectangle(X(rect.Col), Y(rect.Row), X(rect.Col + rect.Width) - X(rect.Col), rect.Height * Metrics.CellHeight, background);
+            var scroll = scrolls?.GetValueOrDefault(rect.Grid);
+            var (top, bottom) = model.ScrollRegion(rect.Grid);
+            if (scroll is not { IsMoving: true } || scroll.Height != bottom - top)
             {
-                int start = c, hl = row[c].HlId;
-                while (c < row.Length && row[c].HlId == hl) c++;
-                var colors = Lookup(model, hl).Colors;
-                if (!colors.DefaultBg) ds.FillRectangle(X(start), y, X(c) - X(start), m.CellHeight, colors.Bg);
+                for (int r = 0; r < grid.Height; r++) DrawRow(ds, model, grid.Rows[r], rect.Col, Y(rect.Row + r));
+                continue;
             }
 
-            // Text and decorations.
-            for (int c = 0; c < row.Length;)
+            // The margins (a winbar, a border) stay put; the rows between them slide.
+            for (int r = 0; r < top; r++) DrawRow(ds, model, grid.Rows[r], rect.Col, Y(rect.Row + r));
+            for (int r = bottom; r < grid.Height; r++) DrawRow(ds, model, grid.Rows[r], rect.Col, Y(rect.Row + r));
+            float x0 = X(rect.Col), y0 = Y(rect.Row + top);
+            var clip = new Windows.Foundation.Rect(x0, y0, X(rect.Col + rect.Width) - x0, (bottom - top) * Metrics.CellHeight);
+            using (ds.CreateLayer(1f, clip))
             {
-                int start = c, hl = row[c].HlId;
-                var (attrs, colors) = Lookup(model, hl);
-                int style = (attrs.Bold ? 1 : 0) | (attrs.Italic ? 2 : 0);
-
-                if (IsPlainAscii(row[c].Text))
+                var (first, end) = scroll.Visible();
+                for (int v = first; v < end; v++)
                 {
-                    while (c < row.Length && row[c].HlId == hl && IsPlainAscii(row[c].Text)) c++;
-                    var text = AsciiRun(row, start, c - start);
-                    if (!string.IsNullOrWhiteSpace(text)) ds.DrawText(text, X(start), y + _textTop, colors.Fg, _formats[0][style]);
+                    var row = v >= 0 && v < bottom - top ? grid.Rows[top + v] : scroll.Line(v);
+                    if (row is not null) DrawRow(ds, model, row, rect.Col, Y(rect.Row + top + v + scroll.Offset));
                 }
-                else
-                {
-                    c++;
-                    // A wide character's right half is "", drawn as part of the left.
-                    while (c < row.Length && row[c].Text.Length == 0) c++;
-                    if (row[start].Text.Length > 0) ds.DrawText(row[start].Text, X(start), y + _textTop, colors.Fg, FormatFor(row[start].Text, style));
-                }
-                DrawDecorations(ds, attrs, colors, X(start), X(c), y);
             }
         }
 
         // No cursor while nvim is busy, as in the TUI. An unfocused window shows a hollow box that doesn't blink.
-        if (!model.Busy && (cursorOn || !focused)) DrawCursor(ds, model, grid, focused);
+        if (!model.Busy && (cursorOn || !focused)) DrawCursor(ds, model, focused, scrolls);
+    }
+
+    /// <summary>One row of cells: backgrounds, then text and decorations. <paramref name="col"/> is its first column on grid 1.</summary>
+    private void DrawRow(CanvasDrawingSession ds, UiModel model, Cell[] row, int col, float y)
+    {
+        var m = Metrics;
+        float X(int c) => this.X(col + c);
+
+        // Backgrounds, in runs of one highlight.
+        for (int c = 0; c < row.Length;)
+        {
+            int start = c, hl = row[c].HlId;
+            while (c < row.Length && row[c].HlId == hl) c++;
+            var colors = Lookup(model, hl).Colors;
+            if (!colors.DefaultBg) ds.FillRectangle(X(start), y, X(c) - X(start), m.CellHeight, colors.Bg);
+        }
+
+        // Text and decorations.
+        for (int c = 0; c < row.Length;)
+        {
+            int start = c, hl = row[c].HlId;
+            var (attrs, colors) = Lookup(model, hl);
+            int style = (attrs.Bold ? 1 : 0) | (attrs.Italic ? 2 : 0);
+
+            if (IsPlainAscii(row[c].Text))
+            {
+                while (c < row.Length && row[c].HlId == hl && IsPlainAscii(row[c].Text)) c++;
+                var text = AsciiRun(row, start, c - start);
+                if (!string.IsNullOrWhiteSpace(text)) ds.DrawText(text, X(start), y + _textTop, colors.Fg, _formats[0][style]);
+            }
+            else
+            {
+                c++;
+                // A wide character's right half is "", drawn as part of the left.
+                while (c < row.Length && row[c].Text.Length == 0) c++;
+                if (row[start].Text.Length > 0) ds.DrawText(row[start].Text, X(start), y + _textTop, colors.Fg, FormatFor(row[start].Text, style));
+            }
+            DrawDecorations(ds, attrs, colors, X(start), X(c), y);
+        }
     }
 
     private void DrawDecorations(CanvasDrawingSession ds, HighlightAttributes a, Colors colors, float x0, float x1, float y)
@@ -281,11 +320,17 @@ public sealed class GridRenderer : IDisposable
         }
     }
 
-    private void DrawCursor(CanvasDrawingSession ds, UiModel model, Grid grid, bool focused)
+    private void DrawCursor(CanvasDrawingSession ds, UiModel model, bool focused, IReadOnlyDictionary<int, ScrollAnimation>? scrolls)
     {
         var cursor = model.Cursor;
-        if (cursor.Grid != 1 || cursor.Row < 0 || cursor.Row >= grid.Height || cursor.Col < 0 || cursor.Col >= grid.Width) return;
+        if (!model.Grids.TryGetValue(cursor.Grid, out var grid) || model.Origin(cursor.Grid) is not { } origin) return;
+        if (cursor.Row < 0 || cursor.Row >= grid.Height || cursor.Col < 0 || cursor.Col >= grid.Width) return;
         var m = Metrics;
+        // The cursor rides along with the text of a window that is scrolling.
+        double slide = 0;
+        var (top, bottom) = model.ScrollRegion(cursor.Grid);
+        if (scrolls?.GetValueOrDefault(cursor.Grid) is { IsMoving: true } scroll && cursor.Row >= top && cursor.Row < bottom)
+            slide = scroll.Offset;
         var cell = grid[cursor.Row, cursor.Col];
         var cellAttrs = model.Attributes(cell.HlId);
         var cellColors = Resolve(model, cellAttrs);
@@ -304,7 +349,7 @@ public sealed class GridRenderer : IDisposable
         }
 
         int width = cursor.Col + 1 < grid.Width && grid[cursor.Row, cursor.Col + 1].Text.Length == 0 ? 2 : 1;
-        float x0 = X(cursor.Col), x1 = X(cursor.Col + width), y = Y(cursor.Row);
+        float x0 = X(origin.Col + cursor.Col), x1 = X(origin.Col + cursor.Col + width), y = Y(origin.Row + cursor.Row + slide);
 
         if (!focused)
         {

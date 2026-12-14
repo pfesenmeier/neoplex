@@ -136,8 +136,10 @@ public sealed partial class EditorView
         double height = Math.Min(menu.Items.Count, PopupMenuMaxItems) * itemHeight + 4 + 2;
         // The word starts where the completed word starts in the grid, or in the
         // command line box for the wildmenu (grid -1).
-        double anchorX = GridRenderer.Padding + menu.Col * m.CellWidth - 9;
-        double anchorTop = GridRenderer.Padding + menu.Row * m.CellHeight;
+        // With ext_multigrid, row and col are in the window's grid; the menu is placed on grid 1.
+        var origin = menu.Grid > 1 && snapshot.Origin(menu.Grid) is { } o ? o : (Row: 0, Col: 0);
+        double anchorX = GridRenderer.Padding + (origin.Col + menu.Col) * m.CellWidth - 9;
+        double anchorTop = GridRenderer.Padding + (origin.Row + menu.Row) * m.CellHeight;
         double anchorBottom = anchorTop + m.CellHeight;
         var cmdline = menu.Grid == -1 ? CmdlineAnchor(menu.Col) : null;
         bool onCmdline = cmdline is not null;

@@ -136,6 +136,11 @@ public sealed class NvimClient : IDisposable
         /// It turns on <c>ext_cmdline</c> too. Also watches for noice.nvim or ui2 drawing them (<see cref="MessagesOwner"/>).
         /// </summary>
         public bool ExtMessages { get; init; }
+        /// <summary>
+        /// Attach with <c>ext_multigrid</c>: each window gets its own grid, placed
+        /// with <c>win_pos</c>, and <c>win_viewport</c> says how far it scrolled.
+        /// </summary>
+        public bool ExtMultigrid { get; init; }
     }
 
     public sealed class StartException(string message, Exception? inner = null) : Exception(message, inner);
@@ -638,6 +643,7 @@ public sealed class NvimClient : IDisposable
         if (settings.ExtPopupmenu) options.Add(("ext_popupmenu", true));
         if (settings.ExtCmdline || settings.ExtMessages) options.Add(("ext_cmdline", true));
         if (settings.ExtMessages) options.Add(("ext_messages", true));
+        if (settings.ExtMultigrid) options.Add(("ext_multigrid", true));
         return MsgPackValue.Map([.. options]);
     }
 
@@ -658,9 +664,13 @@ public sealed class NvimClient : IDisposable
     /// <summary>Sends keys with nvim_input.</summary>
     public void Input(string keys) => Fire("nvim_input", keys);
 
-    /// <summary>Sends a mouse event with nvim_input_mouse, on grid 0 so nvim finds the window itself.</summary>
-    public void InputMouse(string button, string action, string modifiers, int row, int col) =>
-        Fire("nvim_input_mouse", button, action, modifiers, 0, row, col);
+    /// <summary>
+    /// Sends a mouse event with nvim_input_mouse. Without <c>ext_multigrid</c>
+    /// the grid is 0 and nvim finds the window itself; with it, the cell is
+    /// in the given grid's own coordinates.
+    /// </summary>
+    public void InputMouse(string button, string action, string modifiers, int row, int col, int grid = 0) =>
+        Fire("nvim_input_mouse", button, action, modifiers, grid, row, col);
 
     public void TryResize(int columns, int rows) => Fire("nvim_ui_try_resize", columns, rows);
 

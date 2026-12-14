@@ -271,6 +271,7 @@ public sealed partial class EditorView : UserControl, IDisposable
             ExtTabline = true,
             ExtPopupmenu = true,
             ExtMessages = true,
+            ExtMultigrid = true,
         }, OnSessionEvent)
         {
             RequestHandler = (method, args) => ClipboardProvider.Handle(_clipboard, method, args),
@@ -439,6 +440,7 @@ public sealed partial class EditorView : UserControl, IDisposable
         // always visible right after typing.
         if (old is null || old.Cursor != snapshot.Cursor || old.CursorStyle != snapshot.CursorStyle) RestartBlink();
         ApplyFonts(snapshot);
+        UpdateScrolls(old, snapshot);
         var background = GridRenderer.ToColor(snapshot.DefaultColors.Background);
         Root.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(background);
         Canvas.ClearColor = background;
@@ -448,7 +450,7 @@ public sealed partial class EditorView : UserControl, IDisposable
         Canvas.Invalidate();
         if (old is null || old.Title != snapshot.Title || old.DefaultColors.Background != snapshot.DefaultColors.Background)
             Changed?.Invoke(this);
-        if (old is null || !old.Tabline.SameTabs(snapshot.Tabline))
+        if (old is null || !old.Tabline.SameTabs(snapshot.Tabline) || old.ShowTabline != snapshot.ShowTabline)
             TablineChanged?.Invoke(this);
     }
 
@@ -456,6 +458,9 @@ public sealed partial class EditorView : UserControl, IDisposable
 
     /// <summary>nvim's tabpages, as last flushed.</summary>
     public Tabline Tabline => _snapshot?.Tabline ?? Tabline.Empty;
+
+    /// <summary>nvim's 'showtabline', which decides when the strip shows.</summary>
+    public int ShowTabline => _snapshot?.ShowTabline ?? 1;
 
     public void SelectTabpage(NvimHandle tab) => Client?.Input(TablineCommands.Select(tab));
 
@@ -604,7 +609,71 @@ public sealed partial class EditorView : UserControl, IDisposable
     {
         // nvim's cursor is in the command line box while one is open, so the grid shows none.
         if (_snapshot is { } snapshot)
-            _renderer.Draw(args.DrawingSession, snapshot, _focused || ShowsCmdline, _cursorOn && !ShowsCmdline);
+            _renderer.Draw(args.DrawingSession, snapshot, _focused || ShowsCmdline, _cursorOn && !ShowsCmdline, _scrolls);
+    }
+
+    // MARK: Smooth scrolling (M9b)
+
+    /// <summary>Each window grid's scroll animation, by grid id. UI thread only.</summary>
+    private readonly Dictionary<int, ScrollAnimation> _scrolls = [];
+    /// <summary>Windows' Animation effects setting; off means scrolls jump, as Reduce Motion does on the Mac.</summary>
+    private readonly Windows.UI.ViewManagement.UISettings _uiSettings = new();
+    private bool _animating;
+    private TimeSpan _lastFrame;
+
+    /// <summary>
+    /// Starts an animation for each window nvim says scrolled since the last
+    /// snapshot, from the rows the old snapshot showed. A window that changed
+    /// size or went away stops animating.
+    /// </summary>
+    private void UpdateScrolls(UiModel? old, UiModel snapshot)
+    {
+        foreach (var grid in _scrolls.Keys.ToList())
+        {
+            if (!snapshot.Grids.TryGetValue(grid, out var now) || old?.Grids.GetValueOrDefault(grid) is not { } before
+                || now.Width != before.Width || now.Height != before.Height || snapshot.ScrollRegion(grid) != old.ScrollRegion(grid))
+                _scrolls.Remove(grid);
+        }
+        if (old is null) return;
+        bool animate = _uiSettings.AnimationsEnabled;
+        foreach (var (grid, delta) in snapshot.ScrollDeltas)
+        {
+            if (!old.Grids.TryGetValue(grid, out var before) || !snapshot.Grids.TryGetValue(grid, out var now)
+                || now.Width != before.Width || now.Height != before.Height)
+                continue;
+            var (top, bottom) = old.ScrollRegion(grid);
+            if (snapshot.ScrollRegion(grid) != (top, bottom)) continue;
+            if (!_scrolls.TryGetValue(grid, out var scroll)) _scrolls[grid] = scroll = new ScrollAnimation();
+            scroll.Scroll(delta, before.Rows.Skip(top).Take(bottom - top).ToList(), animate);
+        }
+        if (_scrolls.Values.Any(s => s.IsMoving)) StartAnimating();
+    }
+
+    /// <summary>Draws a frame on every vblank while any window is scrolling.</summary>
+    private void StartAnimating()
+    {
+        if (_animating) return;
+        _animating = true;
+        _lastFrame = TimeSpan.Zero;
+        Microsoft.UI.Xaml.Media.CompositionTarget.Rendering += OnRendering;
+    }
+
+    private void StopAnimating()
+    {
+        if (!_animating) return;
+        _animating = false;
+        Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= OnRendering;
+    }
+
+    private void OnRendering(object? sender, object e)
+    {
+        var now = e is Microsoft.UI.Xaml.Media.RenderingEventArgs r ? r.RenderingTime : _lastFrame + TimeSpan.FromSeconds(1 / 60.0);
+        double seconds = _lastFrame == TimeSpan.Zero ? 1 / 60.0 : (now - _lastFrame).TotalSeconds;
+        _lastFrame = now;
+        bool moving = false;
+        foreach (var scroll in _scrolls.Values) moving |= scroll.Step(seconds);
+        Canvas.Invalidate();
+        if (!moving) StopAnimating();
     }
 
     // MARK: Cursor blink
@@ -747,7 +816,7 @@ public sealed partial class EditorView : UserControl, IDisposable
     private void PlaceInput(UiModel snapshot)
     {
         var m = _renderer.Metrics;
-        var cursor = snapshot.Cursor;
+        var cursor = snapshot.ScreenCursor ?? (snapshot.Cursor.Row, snapshot.Cursor.Col);
         InputBorder.Margin = new Thickness(GridRenderer.Padding + cursor.Col * m.CellWidth, GridRenderer.Padding + cursor.Row * m.CellHeight, 0, 0);
         // While nvim's command line box is open, typing goes there, so an IME composes over it.
         if (CmdlineBorder.Visibility == Visibility.Visible)
@@ -807,6 +876,7 @@ public sealed partial class EditorView : UserControl, IDisposable
         _blinkTimer.Stop();
         _resizeTimer.Stop();
         _detachTimer.Stop();
+        StopAnimating();
         // Stops an embedded nvim that is still running; only closes the pipe to any other server.
         _session?.Dispose();
         _renderer.Dispose();
@@ -825,8 +895,24 @@ public sealed partial class EditorView : UserControl, IDisposable
     // MARK: Mouse
 
     private string? _mouseButton;
+    /// <summary>The grid a press landed on; the drag and release go to it too, so a selection can run past its edge.</summary>
+    private int _mouseGrid;
     private (int Row, int Col) _mouseCell;
     private double _wheelX, _wheelY;
+
+    /// <summary>The grid under the pointer (ext_multigrid) and the cell in that grid.</summary>
+    private (int Grid, int Row, int Col) TargetAt(PointerRoutedEventArgs e)
+    {
+        var (row, col) = CellAt(e);
+        return _snapshot?.GridAt(row, col) ?? (1, row, col);
+    }
+
+    /// <summary>The cell under the pointer in the given grid's own coordinates, which may be outside it.</summary>
+    private (int Row, int Col) CellIn(int grid, PointerRoutedEventArgs e)
+    {
+        var (row, col) = CellAt(e);
+        return _snapshot?.Origin(grid) is { } o ? (row - o.Row, col - o.Col) : (row, col);
+    }
 
     private bool MouseActive => Client is not null && _snapshot is { MouseEnabled: true };
 
@@ -859,18 +945,20 @@ public sealed partial class EditorView : UserControl, IDisposable
         _mouseButton = props.IsLeftButtonPressed ? "left" : props.IsRightButtonPressed ? "right" : props.IsMiddleButtonPressed ? "middle" : null;
         if (_mouseButton is null) return;
         Canvas.CapturePointer(e.Pointer);
-        _mouseCell = CellAt(e);
-        Client!.InputMouse(_mouseButton, "press", MouseModifiers(e), _mouseCell.Row, _mouseCell.Col);
+        var (grid, row, col) = TargetAt(e);
+        _mouseGrid = grid;
+        _mouseCell = (row, col);
+        Client!.InputMouse(_mouseButton, "press", MouseModifiers(e), row, col, grid);
         e.Handled = true;
     }
 
     private void OnPointerMoved(object sender, PointerRoutedEventArgs e)
     {
         if (_mouseButton is null || !MouseActive) return;
-        var cell = CellAt(e);
+        var cell = CellIn(_mouseGrid, e);
         if (cell == _mouseCell) return;
         _mouseCell = cell;
-        Client!.InputMouse(_mouseButton, "drag", MouseModifiers(e), cell.Row, cell.Col);
+        Client!.InputMouse(_mouseButton, "drag", MouseModifiers(e), cell.Row, cell.Col, _mouseGrid);
     }
 
     private void OnPointerReleased(object sender, PointerRoutedEventArgs e)
@@ -879,8 +967,8 @@ public sealed partial class EditorView : UserControl, IDisposable
         Canvas.ReleasePointerCapture(e.Pointer);
         if (MouseActive)
         {
-            var cell = CellAt(e);
-            Client!.InputMouse(_mouseButton, "release", MouseModifiers(e), cell.Row, cell.Col);
+            var cell = CellIn(_mouseGrid, e);
+            Client!.InputMouse(_mouseButton, "release", MouseModifiers(e), cell.Row, cell.Col, _mouseGrid);
         }
         _mouseButton = null;
     }
@@ -889,20 +977,20 @@ public sealed partial class EditorView : UserControl, IDisposable
     {
         if (!MouseActive) return;
         var props = e.GetCurrentPoint(Canvas).Properties;
-        var cell = CellAt(e);
+        var (grid, row, col) = TargetAt(e);
         // 120 is one notch; precision touchpads send smaller steps, which add up.
         const double notch = 120;
         if (props.IsHorizontalMouseWheel)
         {
             _wheelX += props.MouseWheelDelta;
-            for (; _wheelX >= notch; _wheelX -= notch) Client!.InputMouse("wheel", "right", MouseModifiers(e), cell.Row, cell.Col);
-            for (; _wheelX <= -notch; _wheelX += notch) Client!.InputMouse("wheel", "left", MouseModifiers(e), cell.Row, cell.Col);
+            for (; _wheelX >= notch; _wheelX -= notch) Client!.InputMouse("wheel", "right", MouseModifiers(e), row, col, grid);
+            for (; _wheelX <= -notch; _wheelX += notch) Client!.InputMouse("wheel", "left", MouseModifiers(e), row, col, grid);
         }
         else
         {
             _wheelY += props.MouseWheelDelta;
-            for (; _wheelY >= notch; _wheelY -= notch) Client!.InputMouse("wheel", "up", MouseModifiers(e), cell.Row, cell.Col);
-            for (; _wheelY <= -notch; _wheelY += notch) Client!.InputMouse("wheel", "down", MouseModifiers(e), cell.Row, cell.Col);
+            for (; _wheelY >= notch; _wheelY -= notch) Client!.InputMouse("wheel", "up", MouseModifiers(e), row, col, grid);
+            for (; _wheelY <= -notch; _wheelY += notch) Client!.InputMouse("wheel", "down", MouseModifiers(e), row, col, grid);
         }
         e.Handled = true;
     }

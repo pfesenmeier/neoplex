@@ -35,8 +35,24 @@ public sealed class UiModel
     // Parsed guifont, cleared when nvim sets guifont again.
     private GuiFont? _guiFont;
 
-    /// <summary>Grids by id. Only grid 1 exists until multigrid (W9).</summary>
+    /// <summary>Grids by id. Only grid 1 exists without <c>ext_multigrid</c>.</summary>
     public IReadOnlyDictionary<int, Grid> Grids => _grids;
+
+    // Window placements and viewports by grid id (ext_multigrid). Records, so a snapshot copies only the dictionaries.
+    private Dictionary<int, WindowPlacement> _windows = [];
+    private Dictionary<int, Viewport> _viewports = [];
+    // Lines each grid scrolled since the last snapshot.
+    private Dictionary<int, int> _scrollDeltas = [];
+
+    /// <summary>Where each window's grid sits on grid 1, by grid id. Empty without <c>ext_multigrid</c>.</summary>
+    public IReadOnlyDictionary<int, WindowPlacement> Windows => _windows;
+    /// <summary>The buffer lines each window shows, by grid id.</summary>
+    public IReadOnlyDictionary<int, Viewport> Viewports => _viewports;
+    /// <summary>
+    /// How many lines each grid's view scrolled (down positive) in the
+    /// batches since the previous snapshot. Set on a snapshot only.
+    /// </summary>
+    public IReadOnlyDictionary<int, int> ScrollDeltas => _scrollDeltas;
     /// <summary>Highlight attributes by hl id. Id 0 is the defaults and is never defined.</summary>
     public IReadOnlyDictionary<int, HighlightAttributes> Highlights => _highlights;
     public IReadOnlyDictionary<string, int> HighlightGroups => _highlightGroups;
@@ -48,6 +64,9 @@ public sealed class UiModel
 
     /// <summary><c>linespace</c>: extra points between rows. 0 until nvim sends it.</summary>
     public int Linespace => _options.GetValueOrDefault("linespace")?.IntValue ?? 0;
+
+    /// <summary><c>showtabline</c>: 0 never, 1 with more than one tabpage, 2 always. 1 until nvim sends it.</summary>
+    public int ShowTabline => _options.GetValueOrDefault("showtabline")?.IntValue ?? 1;
 
     public DefaultColors DefaultColors { get; private set; } = DefaultColors.Initial;
     public CursorPosition Cursor { get; private set; } = new(1, 0, 0);
@@ -128,6 +147,11 @@ public sealed class UiModel
         };
         _highlightsShared = _highlightGroupsShared = _optionsShared = true;
         foreach (var (id, grid) in _grids) copy._grids[id] = grid.Clone();
+        copy._windows = new Dictionary<int, WindowPlacement>(_windows);
+        copy._viewports = new Dictionary<int, Viewport>(_viewports);
+        // Each scroll goes to exactly one snapshot.
+        copy._scrollDeltas = _scrollDeltas;
+        _scrollDeltas = [];
         return copy;
     }
 
@@ -164,6 +188,9 @@ public sealed class UiModel
                 break;
             case RedrawEvent.GridDestroy d:
                 _grids.Remove(d.Grid);
+                _windows.Remove(d.Grid);
+                _viewports.Remove(d.Grid);
+                _scrollDeltas.Remove(d.Grid);
                 break;
             case RedrawEvent.GridCursorGoto g:
                 Cursor = new CursorPosition(g.Grid, g.Row, g.Col);
@@ -173,6 +200,40 @@ public sealed class UiModel
                 break;
             case RedrawEvent.GridScroll s:
                 if (_grids.TryGetValue(s.Grid, out var sg)) sg.Scroll(s.Top, s.Bottom, s.Left, s.Right, s.Rows);
+                break;
+
+            case RedrawEvent.WinPos p:
+                _windows[p.Grid] = new WindowPlacement(p.Grid, p.Win, WindowKind.Split, p.Row, p.Col, p.Width, p.Height);
+                break;
+            case RedrawEvent.WinFloatPos f:
+                _windows[f.Grid] = new WindowPlacement(f.Grid, f.Win, WindowKind.Float, f.ScreenRow ?? 0, f.ScreenCol ?? 0,
+                    0, 0, MouseEnabled: f.MouseEnabled, ZIndex: f.ZIndex, CompIndex: f.CompIndex)
+                {
+                    Anchor = f.ScreenRow is null || f.ScreenCol is null ? (f.Anchor, f.AnchorGrid, f.AnchorRow, f.AnchorCol) : null,
+                };
+                break;
+            case RedrawEvent.WinExternalPos x:
+                _windows[x.Grid] = new WindowPlacement(x.Grid, x.Win, WindowKind.External, 0, 0, 0, 0, Hidden: true);
+                break;
+            case RedrawEvent.MsgSetPos mp:
+                _windows[mp.Grid] = new WindowPlacement(mp.Grid, null, WindowKind.Message, mp.Row, 0, 0, 0,
+                    ZIndex: mp.ZIndex, CompIndex: mp.CompIndex);
+                break;
+            case RedrawEvent.WinHide wh:
+                if (_windows.TryGetValue(wh.Grid, out var hidden)) _windows[wh.Grid] = hidden with { Hidden = true };
+                break;
+            case RedrawEvent.WinClose wc:
+                _windows.Remove(wc.Grid);
+                _viewports.Remove(wc.Grid);
+                break;
+            case RedrawEvent.WinViewport v:
+                var margins = _viewports.GetValueOrDefault(v.Grid);
+                _viewports[v.Grid] = new Viewport(v.Topline, v.Botline, v.LineCount, margins?.MarginTop ?? 0, margins?.MarginBottom ?? 0);
+                if (v.ScrollDelta != 0) _scrollDeltas[v.Grid] = _scrollDeltas.GetValueOrDefault(v.Grid) + v.ScrollDelta;
+                break;
+            case RedrawEvent.WinViewportMargins vm:
+                _viewports[vm.Grid] = (_viewports.GetValueOrDefault(vm.Grid) ?? new Viewport(0, 0, 0))
+                    with { MarginTop = vm.Top, MarginBottom = vm.Bottom };
                 break;
 
             case RedrawEvent.DefaultColorsSet d:
@@ -317,6 +378,87 @@ public sealed class UiModel
             ? CursorStyle.From(ModeInfo[ModeIndex])
             : CursorStyle.Block;
 
+    // MARK: Window layout (ext_multigrid)
+
+    /// <summary>
+    /// The top-left cell of a grid on grid 1: (0, 0) for grid 1 itself, its
+    /// placement for a window, or null for a grid that isn't shown.
+    /// </summary>
+    public (int Row, int Col)? Origin(int grid) => Origin(grid, 0);
+
+    private (int Row, int Col)? Origin(int grid, int depth)
+    {
+        if (grid == 1) return (0, 0);
+        if (!_windows.TryGetValue(grid, out var w) || w.Hidden || depth > 8) return null;
+        if (w.Anchor is not { } a) return (w.Row, w.Col);
+        // A float nvim left for the UI to place: its anchor corner sits at an offset on another grid.
+        if (Origin(a.Grid, depth + 1) is not { } on) return null;
+        var size = _grids.GetValueOrDefault(grid);
+        int width = size?.Width ?? 0, height = size?.Height ?? 0;
+        double row = on.Row + a.Row - (a.Anchor[0] == 'S' ? height : 0);
+        double col = on.Col + a.Col - (a.Anchor.Length > 1 && a.Anchor[1] == 'E' ? width : 0);
+        // Keep it on screen when it fits, as nvim's own compositor does.
+        var screen = _grids.GetValueOrDefault(1);
+        int r = (int)Math.Round(row), c = (int)Math.Round(col);
+        if (screen is not null)
+        {
+            r = Math.Max(0, Math.Min(r, screen.Height - height));
+            c = Math.Max(0, Math.Min(c, screen.Width - width));
+        }
+        return (r, c);
+    }
+
+    /// <summary>
+    /// The grids to draw, bottom first: grid 1, then the splits, then floats
+    /// and the message grid in nvim's composition order. Without
+    /// <c>ext_multigrid</c> that is grid 1 alone.
+    /// </summary>
+    public List<GridRect> DrawOrder()
+    {
+        var order = new List<GridRect>();
+        if (_grids.TryGetValue(1, out var root)) order.Add(new GridRect(1, 0, 0, root.Width, root.Height));
+        var shown = _windows.Values.Where(w => !w.Hidden && w.Kind != WindowKind.External && _grids.ContainsKey(w.Grid));
+        foreach (var w in shown.OrderBy(w => w.Kind == WindowKind.Split ? 0 : 1).ThenBy(w => w.CompIndex).ThenBy(w => w.Grid))
+        {
+            if (Origin(w.Grid) is not { } o) continue;
+            var g = _grids[w.Grid];
+            order.Add(new GridRect(w.Grid, o.Row, o.Col, g.Width, g.Height));
+        }
+        return order;
+    }
+
+    /// <summary>
+    /// The grid under a cell of grid 1 that takes the mouse, topmost first,
+    /// and the cell in that grid's own coordinates. Grid 1 when no window is there.
+    /// </summary>
+    public (int Grid, int Row, int Col) GridAt(int row, int col)
+    {
+        var order = DrawOrder();
+        for (int i = order.Count - 1; i > 0; i--)
+        {
+            var rect = order[i];
+            if (_windows[rect.Grid].MouseEnabled && rect.Contains(row, col)) return (rect.Grid, row - rect.Row, col - rect.Col);
+        }
+        return (1, row, col);
+    }
+
+    /// <summary>
+    /// The rows of a grid that scroll with its buffer, from the first to one
+    /// past the last: all of them less a winbar or a float's border.
+    /// </summary>
+    public (int Top, int Bottom) ScrollRegion(int grid)
+    {
+        int height = _grids.GetValueOrDefault(grid)?.Height ?? 0;
+        var v = _viewports.GetValueOrDefault(grid);
+        int top = Math.Clamp(v?.MarginTop ?? 0, 0, height);
+        int bottom = Math.Clamp(height - (v?.MarginBottom ?? 0), top, height);
+        return (top, bottom);
+    }
+
+    /// <summary>The cursor's cell on grid 1, or null when its grid isn't shown.</summary>
+    public (int Row, int Col)? ScreenCursor =>
+        Origin(Cursor.Grid) is { } o ? (o.Row + Cursor.Row, o.Col + Cursor.Col) : null;
+
     // MARK: Text snapshot (must match the Mac app's byte for byte; docs/windows.md, Conformance)
 
     /// <summary>
@@ -354,6 +496,14 @@ public sealed class UiModel
                 if (runs.Count == 1 && runs[0].Id == 0) continue;
                 sb.Append($"hl {r}: ").AppendJoin(' ', runs.Select(x => $"{x.Id}×{x.Count}")).Append('\n');
             }
+        }
+
+        // Only with ext_multigrid, which the Mac app's fixtures don't use, so they still match.
+        foreach (var id in _windows.Keys.Order())
+        {
+            var w = _windows[id];
+            var at = Origin(id) is { } o ? $"{o.Row},{o.Col}" : "-";
+            sb.Append($"win {id} {w.Kind.ToString().ToLowerInvariant()} at {at}{(w.Hidden ? " hidden" : "")}\n");
         }
 
         if (highlightTable)

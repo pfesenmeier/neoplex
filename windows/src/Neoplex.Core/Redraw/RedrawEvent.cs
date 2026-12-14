@@ -130,6 +130,20 @@ public closed record RedrawEvent
     public sealed record GridLine(int Grid, int Row, int ColStart, GridLineCell[] Cells, bool Wrap) : RedrawEvent;
     public sealed record GridScroll(int Grid, int Top, int Bottom, int Left, int Right, int Rows) : RedrawEvent;
 
+    // Windows (ext_multigrid). Rows and columns are cells of grid 1; Win is null if nvim sent no window handle.
+    public sealed record WinPos(int Grid, NvimHandle? Win, int Row, int Col, int Width, int Height) : RedrawEvent;
+    /// <param name="ScreenRow">Where nvim placed the float on grid 1 (0.11+), or null to place it from the anchor.</param>
+    public sealed record WinFloatPos(int Grid, NvimHandle? Win, string Anchor, int AnchorGrid, double AnchorRow, double AnchorCol,
+        bool MouseEnabled, int ZIndex, int CompIndex, int? ScreenRow, int? ScreenCol) : RedrawEvent;
+    public sealed record WinExternalPos(int Grid, NvimHandle? Win) : RedrawEvent;
+    public sealed record WinHide(int Grid) : RedrawEvent;
+    public sealed record WinClose(int Grid) : RedrawEvent;
+    public sealed record MsgSetPos(int Grid, int Row, bool Scrolled, string SepChar, int ZIndex, int CompIndex) : RedrawEvent;
+    /// <param name="ScrollDelta">How many lines the window's top line moved since the last win_viewport, down positive.</param>
+    public sealed record WinViewport(int Grid, NvimHandle? Win, int Topline, int Botline, int Curline, int Curcol, int LineCount, int ScrollDelta) : RedrawEvent;
+    /// <summary>Rows and columns at the grid's edges that don't scroll with the buffer: a winbar, a float's border.</summary>
+    public sealed record WinViewportMargins(int Grid, NvimHandle? Win, int Top, int Bottom, int Left, int Right) : RedrawEvent;
+
     // Tabline (ext_tabline)
     public sealed record TablineUpdate(Tabline Tabline) : RedrawEvent;
 
@@ -189,6 +203,7 @@ public closed record RedrawEvent
         int? Int(int i) => At(i)?.IntValue;
         string? Str(int i) => At(i)?.StringValue;
         Malformed Bad() => new(name, a);
+        NvimHandle? Win(int i) => At(i) is { } v && NvimHandle.TryFrom(v, out var h) ? h : null;
 
         switch (name)
         {
@@ -252,6 +267,34 @@ public closed record RedrawEvent
                 }
                 // The wrap flag was added in nvim 0.10.
                 return new GridLine(lg, lrow, lcol, cells, At(4)?.BoolValue ?? false);
+
+            case "win_pos":
+                return Int(0) is int wg && Int(2) is int wrow && Int(3) is int wcol && Int(4) is int ww && Int(5) is int wh
+                    ? new WinPos(wg, Win(1), wrow, wcol, ww, wh) : Bad();
+            case "win_float_pos":
+                if (Int(0) is not int fg2 || Str(2) is not string anchor || Int(3) is not int anchorGrid
+                    || At(4)?.DoubleValue is not double anchorRow || At(5)?.DoubleValue is not double anchorCol)
+                    return Bad();
+                return new WinFloatPos(fg2, Win(1), anchor, anchorGrid, anchorRow, anchorCol,
+                    At(6)?.BoolValue ?? true, Int(7) ?? 50, Int(8) ?? 0, Int(9), Int(10));
+            case "win_external_pos":
+                return Int(0) is int eg ? new WinExternalPos(eg, Win(1)) : Bad();
+            case "win_hide":
+                return Int(0) is int hg ? new WinHide(hg) : Bad();
+            case "win_close":
+                return Int(0) is int closed ? new WinClose(closed) : Bad();
+            case "msg_set_pos":
+                return Int(0) is int mg && Int(1) is int mrow
+                    ? new MsgSetPos(mg, mrow, At(2)?.BoolValue ?? false, Str(3) ?? "", Int(4) ?? 200, Int(5) ?? int.MaxValue) : Bad();
+            case "win_viewport":
+                if (Int(0) is not int vg || Int(2) is not int topline || Int(3) is not int botline || Int(4) is not int curline
+                    || Int(5) is not int curcol || Int(6) is not int lineCount)
+                    return Bad();
+                // scroll_delta was added in nvim 0.10.
+                return new WinViewport(vg, Win(1), topline, botline, curline, curcol, lineCount, Int(7) ?? 0);
+            case "win_viewport_margins":
+                return Int(0) is int mgg && Int(2) is int mtop && Int(3) is int mbottom && Int(4) is int mleft && Int(5) is int mright
+                    ? new WinViewportMargins(mgg, Win(1), mtop, mbottom, mleft, mright) : Bad();
 
             case "tabline_update":
                 return DecodeTabline(a) is { } tabline ? new TablineUpdate(tabline) : Bad();

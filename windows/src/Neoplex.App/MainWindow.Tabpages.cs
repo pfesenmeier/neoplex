@@ -119,10 +119,15 @@ public sealed partial class MainWindow
         ApplyTabpagesVisibility();
     }
 
-    /// <summary>Shown with more than one tabpage, like 'showtabline' 1, unless the chrome is hidden.</summary>
+    /// <summary>Follows nvim's 'showtabline': 0 never, 1 with more than one tabpage, 2 always. Hidden with the chrome.</summary>
     private void ApplyTabpagesVisibility()
     {
-        bool show = !_chromeHidden && Selected is { } view && view.Tabline.Tabs.Count > 1;
+        bool show = !_chromeHidden && Selected is { } view && view.Tabline.Tabs.Count > 0 && view.ShowTabline switch
+        {
+            0 => false,
+            1 => view.Tabline.Tabs.Count > 1,
+            _ => true,
+        };
         Tabpages.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
     }
 }

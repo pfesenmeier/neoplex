@@ -88,7 +88,7 @@
 
         <!--
             The selected server's tabpages (ext_tabline, M11), over the editing
-            surface. Shown while there is more than one, like 'showtabline' 1.
+            surface. Shown as nvim's 'showtabline' says (0, 1 or 2).
             Tabs act only through nvim: clicking, closing, + and dragging send
             commands, and the strip redraws from nvim's next tabline_update.
         -->

@@ -887,6 +887,22 @@ the same exit test and the shared fixtures, so they go faster than the
 Mac versions did. XAML does the chrome; the grid stays on the swap
 chain. Sized L as a phase.
 
+Status (2026-12-14): multigrid and smooth scrolling, first pass. The app
+attaches with `ext_multigrid`. Each window's grid is drawn where `win_pos`
+puts it, floats in `compindex` order at nvim's `screen_row`/`screen_col`
+(or from their anchor), and the mouse goes to the grid under it, with a
+drag kept on the grid it started in. The cursor, the IME box and the popup
+menu are mapped to grid 1. A window that nvim says scrolled
+(`win_viewport.scroll_delta`) is drawn from `ScrollAnimation`: the old
+rows are kept, the new grid starts offset by the delta, and a critically
+damped spring (about 0.3 s) brings it back to 0. A scroll that lands
+mid-animation adds to the offset; a jump of more than a screen animates
+one screen; the winbar and border margins stay put; and with Windows'
+Animation effects off, the view jumps. Tested against nvim in
+`MultigridTests`; not yet checked by eye. Not yet: text that follows the
+fingers on a touchpad (the wheel still sends whole notches), float
+blending, and pane chrome.
+
 ### Phase WE: Windows citizenship
 
 **W13.** Split like M13:

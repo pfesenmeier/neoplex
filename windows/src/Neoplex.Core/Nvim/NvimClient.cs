@@ -125,6 +125,8 @@ public sealed class NvimClient : IDisposable
         public IReadOnlyList<(string Key, MsgPackValue Value)> ChanConfig { get; init; } = [];
         /// <summary>How long to keep retrying a pipe or socket that isn't listening yet.</summary>
         public TimeSpan ConnectRetry { get; init; } = TimeSpan.Zero;
+        /// <summary>Attach with <c>ext_tabline</c>: nvim stops drawing its tabline row and sends <c>tabline_update</c> instead.</summary>
+        public bool ExtTabline { get; init; }
     }
 
     public sealed class StartException(string message, Exception? inner = null) : Exception(message, inner);
@@ -362,7 +364,9 @@ public sealed class NvimClient : IDisposable
                     MsgPackValue.Array(ClipboardProvider.SetMethod, ClipboardProvider.GetMethod));
             await _rpc.RequestAsync("nvim_ui_attach",
                 Settings.Columns, Settings.Rows,
-                MsgPackValue.Map(("ext_linegrid", true), ("rgb", true)));
+                Settings.ExtTabline
+                    ? MsgPackValue.Map(("ext_linegrid", true), ("ext_tabline", true), ("rgb", true))
+                    : MsgPackValue.Map(("ext_linegrid", true), ("rgb", true)));
             return version;
         }
         catch (StartException)

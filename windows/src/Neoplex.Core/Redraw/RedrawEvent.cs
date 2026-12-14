@@ -1,4 +1,5 @@
 using System.Collections.Frozen;
+using Neoplex.Core.Model;
 using Neoplex.Core.MsgPack;
 
 namespace Neoplex.Core.Redraw;
@@ -129,6 +130,9 @@ public closed record RedrawEvent
     public sealed record GridLine(int Grid, int Row, int ColStart, GridLineCell[] Cells, bool Wrap) : RedrawEvent;
     public sealed record GridScroll(int Grid, int Top, int Bottom, int Left, int Right, int Rows) : RedrawEvent;
 
+    // Tabline (ext_tabline)
+    public sealed record TablineUpdate(Tabline Tabline) : RedrawEvent;
+
     public sealed record Unknown(string Name, IReadOnlyList<MsgPackValue> Args) : RedrawEvent;
     public sealed record Malformed(string Name, IReadOnlyList<MsgPackValue> Args) : RedrawEvent;
 
@@ -226,9 +230,34 @@ public closed record RedrawEvent
                 // The wrap flag was added in nvim 0.10.
                 return new GridLine(lg, lrow, lcol, cells, At(4)?.BoolValue ?? false);
 
+            case "tabline_update":
+                return DecodeTabline(a) is { } tabline ? new TablineUpdate(tabline) : Bad();
+
             default:
                 return SimpleNames.Contains(name) ? new Simple(name) : new Unknown(name, a);
         }
+    }
+
+    /// <summary>
+    /// <c>[curtab, tabs, curbuf, buffers]</c>, where tabs is a list of
+    /// <c>{tab, name}</c> and buffers a list of <c>{buffer, name}</c>.
+    /// </summary>
+    private static Tabline? DecodeTabline(MsgPackValue[] a)
+    {
+        if (a.Length < 2 || !NvimHandle.TryFrom(a[0], out var current) || a[1].ArrayValue is not { } rawTabs) return null;
+        var tabs = new List<Tabpage>(rawTabs.Count);
+        foreach (var t in rawTabs)
+        {
+            if (t["tab"] is not { } handle || !NvimHandle.TryFrom(handle, out var tab)) return null;
+            tabs.Add(new Tabpage(tab, t["name"]?.StringValue ?? ""));
+        }
+        NvimHandle? currentBuffer = a.Length > 2 && NvimHandle.TryFrom(a[2], out var cb) ? cb : null;
+        var buffers = new List<TablineBuffer>();
+        if (a.Length > 3 && a[3].ArrayValue is { } rawBuffers)
+            foreach (var b in rawBuffers)
+                if (b["buffer"] is { } bh && NvimHandle.TryFrom(bh, out var buffer))
+                    buffers.Add(new TablineBuffer(buffer, b["name"]?.StringValue ?? ""));
+        return new Tabline(current, tabs, currentBuffer, buffers);
     }
 }
 

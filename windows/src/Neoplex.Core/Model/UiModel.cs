@@ -58,6 +58,8 @@ public sealed class UiModel
     public string Title { get; private set; } = "";
     public bool Busy { get; private set; }
     public bool MouseEnabled { get; private set; }
+    /// <summary>nvim's tabpages and buffers, with <c>ext_tabline</c>. Not part of the text snapshot.</summary>
+    public Tabline Tabline { get; private set; } = Tabline.Empty;
     /// <summary>How many <c>flush</c> events have been applied.</summary>
     public int FlushCount { get; private set; }
 
@@ -81,6 +83,7 @@ public sealed class UiModel
             Title = Title,
             Busy = Busy,
             MouseEnabled = MouseEnabled,
+            Tabline = Tabline,
             FlushCount = FlushCount,
             _highlights = _highlights,
             _highlightGroups = _highlightGroups,
@@ -180,6 +183,9 @@ public sealed class UiModel
                 break;
             case RedrawEvent.Simple { Name: "mouse_off" }:
                 MouseEnabled = false;
+                break;
+            case RedrawEvent.TablineUpdate t:
+                Tabline = t.Tabline;
                 break;
             case RedrawEvent.Flush:
                 FlushCount++;

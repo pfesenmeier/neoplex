@@ -44,6 +44,8 @@ public sealed partial class EditorView : UserControl, IDisposable
 
     /// <summary>The label, title or background changed.</summary>
     public event Action<EditorView>? Changed;
+    /// <summary>nvim's tabpages changed: one opened, closed, moved, renamed or became current.</summary>
+    public event Action<EditorView>? TablineChanged;
     /// <summary>The server exited or was let go of; the tab should go.</summary>
     public event Action<EditorView>? Ended;
     /// <summary>An app shortcut the window handles (new tab, close tab, new window).</summary>
@@ -264,6 +266,7 @@ public sealed partial class EditorView : UserControl, IDisposable
             AllowOlderNvim = _args.AllowOldNvim,
             RecordPath = _args.RecordPath,
             InstallClipboard = true,
+            ExtTabline = true,
         }, OnSessionEvent)
         {
             RequestHandler = (method, args) => ClipboardProvider.Handle(_clipboard, method, args),
@@ -439,6 +442,24 @@ public sealed partial class EditorView : UserControl, IDisposable
         Canvas.Invalidate();
         if (old is null || old.Title != snapshot.Title || old.DefaultColors.Background != snapshot.DefaultColors.Background)
             Changed?.Invoke(this);
+        if (old is null || !old.Tabline.SameTabs(snapshot.Tabline))
+            TablineChanged?.Invoke(this);
+    }
+
+    // MARK: Tabpages (ext_tabline). Each action goes through nvim, so the strip only ever shows nvim's state.
+
+    /// <summary>nvim's tabpages, as last flushed.</summary>
+    public Tabline Tabline => _snapshot?.Tabline ?? Tabline.Empty;
+
+    public void SelectTabpage(NvimHandle tab) => Client?.Input(TablineCommands.Select(tab));
+
+    public void CloseTabpage(NvimHandle tab) => Client?.Input(TablineCommands.Close(tab));
+
+    public void NewTabpage() => Client?.Input(TablineCommands.New());
+
+    public void MoveTabpage(NvimHandle tab, int from, int to)
+    {
+        if (TablineCommands.Move(tab, from, to) is { } command) Client?.Input(command);
     }
 
     /// <summary>

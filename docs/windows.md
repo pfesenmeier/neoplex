@@ -817,9 +817,19 @@ Status (2026-12-12): server tabs in, not yet tried by hand.
   changes this to detach from all (WQ23).
 - Keyboard shortcuts for tabs and the Ctrl+Shift+O switcher are removed
   until they are designed; Ctrl+Shift+T, W and O go to nvim.
-- Still to do: the menu bar row, the status bar, the tabpage bar on top
-  bar (W11), settings, transparency, cursor animation, and the side by
-  side check against Notepad.
+- Tabpage strip (2026-12-14, first pass): the app attaches with
+  `ext_tabline`, so nvim draws no tabline row, and a `TabView` between the
+  title bar and the surface shows the selected server's tabpages, while
+  there is more than one (like `showtabline=1`). Click selects, the close
+  button or a middle click runs `:tabclose`, + runs `:tabnew`, and a drag
+  runs `:tabmove`. Each goes to nvim as a `<Cmd>` naming the tab by
+  handle, and the strip redraws from the next `tabline_update`. The
+  current tab takes nvim's background, so it joins the surface. Tested
+  against nvim in `TablineTests`; not yet checked by eye in the app. Not
+  yet: a modified dot, the tab context menu, the overview, a showtabline
+  setting, and the Lua overrides (M11).
+- Still to do: the menu bar row, the status bar, settings, transparency,
+  cursor animation, and the side by side check against Notepad.
 
 **W8b. Server identity, restore, new server and worktrees (L).** Design
 in [design/server-identity-and-restore.md](design/server-identity-and-restore.md).

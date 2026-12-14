@@ -19,8 +19,11 @@ public sealed partial class MainWindow : Window
 {
     private readonly AppArguments _args;
     private readonly Clipboard _clipboard;
-    /// <summary>The selected server's background, for the editing surface.</summary>
-    private readonly SolidColorBrush _surfaceBrush = new(Colors.Black);
+    /// <summary>
+    /// The selected server's background, for the editing surface. It is the
+    /// tab strip's selected-tab brush, so the current tabpage joins the surface.
+    /// </summary>
+    private readonly SolidColorBrush _surfaceBrush;
     /// <summary>The window is the foreground window.</summary>
     private bool _active = true;
     /// <summary>Set when the window should close without asking any server again.</summary>
@@ -56,7 +59,9 @@ public sealed partial class MainWindow : Window
         AppWindow.TitleBar.ButtonInactiveBackgroundColor = Colors.Transparent;
         TitleArea.SizeChanged += (_, _) => FitCaptionInset();
 
+        _surfaceBrush = (SolidColorBrush)Tabpages.Resources["TabViewItemHeaderBackgroundSelected"];
         Surface.Background = _surfaceBrush;
+        SetUpTabpages();
 
         AddButton.Click += (_, _) => ShowNewTabMenu();
         SidebarButton.Click += (_, _) => ToggleSidebar();
@@ -109,6 +114,7 @@ public sealed partial class MainWindow : Window
     {
         var view = new EditorView(args, _clipboard) { Visibility = Visibility.Collapsed, InitialSize = background?.Size };
         view.Changed += OnViewChanged;
+        view.TablineChanged += OnTablineChanged;
         view.Ended += RemoveTab;
         view.MovedAway += OnMovedAway;
         view.CommandRequested += (_, command) => Run(command);
@@ -168,6 +174,7 @@ public sealed partial class MainWindow : Window
         }
         SyncSelection();
         ApplyLook(selected);
+        ShowTabpages(selected);
     }
 
     private void SyncSelection()
@@ -569,6 +576,7 @@ public sealed partial class MainWindow : Window
         Surface.CornerRadius = _chromeHidden ? new CornerRadius(0) : new CornerRadius(8, 8, 0, 0);
         if (AppWindow.Presenter is OverlappedPresenter presenter) presenter.SetBorderAndTitleBar(true, !_chromeHidden);
         ApplySidebar();
+        ApplyTabpagesVisibility();
         Selected?.FocusInput();
     }
 

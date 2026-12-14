@@ -13,6 +13,7 @@
     <Grid x:Name="Root" Background="Transparent">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
         <Grid.ColumnDefinitions>
@@ -71,7 +72,7 @@
             their own: every server's EditorView lives in Editors, so the ones
             not shown stay attached and switching is instant.
         -->
-        <Grid x:Name="Sidebar" Grid.Row="1" Grid.Column="0" Width="240">
+        <Grid x:Name="Sidebar" Grid.Row="1" Grid.RowSpan="2" Grid.Column="0" Width="240">
             <ListView
                 x:Name="Servers"
                 Padding="0,0,0,8"
@@ -85,10 +86,33 @@
             </ListView>
         </Grid>
 
+        <!--
+            The selected server's tabpages (ext_tabline, M11), over the editing
+            surface. Shown while there is more than one, like 'showtabline' 1.
+            Tabs act only through nvim: clicking, closing, + and dragging send
+            commands, and the strip redraws from nvim's next tabline_update.
+        -->
+        <TabView
+            x:Name="Tabpages"
+            Grid.Row="1"
+            Grid.Column="1"
+            Visibility="Collapsed"
+            IsAddTabButtonVisible="True"
+            TabWidthMode="Equal"
+            CanReorderTabs="True"
+            CanDragTabs="True"
+            AllowDropTabs="True"
+            AutomationProperties.Name="Tabpages">
+            <TabView.Resources>
+                <!-- The selected tab takes nvim's background, so it joins the editing surface below. -->
+                <SolidColorBrush x:Key="TabViewItemHeaderBackgroundSelected" Color="Black" />
+            </TabView.Resources>
+        </TabView>
+
         <!-- The opaque editing surface, with Notepad's rounded top corners. -->
         <Border
             x:Name="Surface"
-            Grid.Row="1"
+            Grid.Row="2"
             Grid.Column="1"
             CornerRadius="8,8,0,0"
             Background="Black">

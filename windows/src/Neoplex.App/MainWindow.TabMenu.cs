@@ -6,7 +6,7 @@ using Neoplex.Core.Nvim;
 namespace Neoplex.App;
 
 /// <summary>
-/// Right-click on a server tab (docs/design/server-identity-and-restore.md,
+/// Right-click on a server in the sidebar (docs/design/server-identity-and-restore.md,
 /// part 4): New worktree or workspace, the existing ones, a new server in the
 /// same folder, the folder's path, and Detach or Quit.
 /// </summary>
@@ -18,14 +18,14 @@ public sealed partial class MainWindow
     private bool _tabMenuOpen;
     private bool _worktreeOpen;
 
-    private void OnTabContextRequested(EditorView view, TabViewItem item, ContextRequestedEventArgs e)
+    private void OnTabContextRequested(EditorView view, ListViewItem item, ContextRequestedEventArgs e)
     {
         e.Handled = true;
         var position = e.TryGetPosition(item, out var p) ? p : (Windows.Foundation.Point?)null;
         ShowTabMenu(view, item, position);
     }
 
-    private async void ShowTabMenu(EditorView view, TabViewItem item, Windows.Foundation.Point? position)
+    private async void ShowTabMenu(EditorView view, ListViewItem item, Windows.Foundation.Point? position)
     {
         if (_tabMenuOpen || _worktreeOpen) return;
         _tabMenuOpen = true;
@@ -63,7 +63,7 @@ public sealed partial class MainWindow
                 menu.Items.Add(new MenuFlyoutSeparator());
             }
 
-            var detach = new MenuFlyoutItem { Text = view.IsLive ? "Detach" : "Close tab", Icon = new FontIcon { Glyph = "" } }; // ChromeClose
+            var detach = new MenuFlyoutItem { Text = view.IsLive ? "Detach" : "Close", Icon = new FontIcon { Glyph = "" } }; // ChromeClose
             detach.Click += (_, _) => view.Detach();
             menu.Items.Add(detach);
             if (view.IsLive && view.OwnsServer)
@@ -89,8 +89,8 @@ public sealed partial class MainWindow
 
     /// <summary>
     /// Worktrees ▸ or Workspaces ▸: each one, checked when a server is
-    /// working in it. Picking one selects its tab, connects to its server,
-    /// or starts a server there, at the same destination as this tab.
+    /// working in it. Picking one selects its row, connects to its server,
+    /// or starts a server there, at the same destination as this one.
     /// </summary>
     private async Task<MenuFlyoutItemBase> WorktreeListAsync(EditorView view, NvimClient client, ServerIdentity identity)
     {
@@ -126,7 +126,7 @@ public sealed partial class MainWindow
                 var path = tree.Path;
                 entry.Click += (_, _) =>
                 {
-                    if (open is not null && ItemFor(open) is { } openItem) Tabs.SelectedItem = openItem;
+                    if (open is not null) Select(open);
                     else if (running is not null) Connect(running.Address);
                     else StartServer(RecentServers.Load(), new ServerSpec(view.RemoteHost, NativeFolder(path)));
                 };
@@ -144,8 +144,8 @@ public sealed partial class MainWindow
 
     /// <summary>
     /// New worktree… or New workspace…: the form, then the command through
-    /// this tab's server. On success a server starts in the new folder in a
-    /// new tab; on failure the dialog stays open with git's or jj's message.
+    /// this server. On success a server starts in the new folder, right
+    /// after this one; on failure the dialog stays open with git's or jj's message.
     /// </summary>
     private async void ShowWorktreeForm(EditorView view, ServerIdentity identity)
     {

@@ -118,8 +118,9 @@ setting, off under Reduce Motion.
 
 ## Open questions
 
-- With this sidebar on, tabpages stay in the horizontal bar (M11). Is the
-  Left tab layout still offered?
+- **Decided 2026-12-14 (Windows):** with this sidebar on, nvim's tabpages
+  stay in a horizontal bar on top of the editing surface, so the left
+  belongs to the sidebar.
 - Click to switch this window (browser-tab feel) versus "one window per
   server" from the workspaces draft: the concept does both (switch, or
   focus the window that already has it). Confirm.

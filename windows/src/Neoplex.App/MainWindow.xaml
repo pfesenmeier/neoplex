@@ -15,40 +15,81 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+
+        <!-- The title bar: show or hide the sidebar, add a server, then the drag region with the window's title. -->
+        <Grid x:Name="TitleArea" Grid.Row="0" Grid.ColumnSpan="2" Height="48">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Button
+                x:Name="SidebarButton"
+                Grid.Column="0"
+                Margin="8,0,0,0"
+                Width="40"
+                Height="36"
+                Padding="0"
+                Background="Transparent"
+                BorderThickness="0"
+                ToolTipService.ToolTip="Show or hide servers (Ctrl+Shift+S)"
+                AutomationProperties.Name="Show or hide servers">
+                <FontIcon Glyph="&#xE700;" FontSize="16" />
+            </Button>
+            <Button
+                x:Name="AddButton"
+                Grid.Column="1"
+                Margin="2,0,0,0"
+                Width="40"
+                Height="36"
+                Padding="0"
+                Background="Transparent"
+                BorderThickness="0"
+                ToolTipService.ToolTip="New or running server"
+                AutomationProperties.Name="Add server">
+                <FontIcon Glyph="&#xE710;" FontSize="14" />
+            </Button>
+            <!-- Drag region; its right margin leaves room for Windows' caption buttons. -->
+            <Grid x:Name="DragRegion" Grid.Column="2" Background="Transparent">
+                <TextBlock
+                    x:Name="TitleText"
+                    Margin="12,0,0,0"
+                    VerticalAlignment="Center"
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    TextTrimming="CharacterEllipsis"
+                    TextWrapping="NoWrap" />
+            </Grid>
+        </Grid>
 
         <!--
-            Server tabs in the title bar (WQ22). Tabs carry no content of their own:
-            every tab's EditorView lives in Editors below, so background tabs stay
-            attached and switching is instant. Tabs reorder by dragging within the
-            strip. WinUI's own transitions slide them on a move, add or close; they
-            stay off while Windows' Animation effects setting is off.
+            The server sidebar (docs/design/sidebar.md): every server this
+            window is connected to, grouped by repo. Rows carry no content of
+            their own: every server's EditorView lives in Editors, so the ones
+            not shown stay attached and switching is instant.
         -->
-        <TabView
-            x:Name="Tabs"
-            Grid.Row="0"
-            VerticalAlignment="Top"
-            IsAddTabButtonVisible="True"
-            TabWidthMode="SizeToContent"
-            CanReorderTabs="True"
-            CanDragTabs="True"
-            AllowDropTabs="True">
-            <TabView.Resources>
-                <!-- The selected tab takes nvim's background, so it joins the editing surface below. -->
-                <SolidColorBrush x:Key="TabViewItemHeaderBackgroundSelected" Color="Black" />
-            </TabView.Resources>
-            <TabView.TabStripHeader>
-                <Grid Width="8" />
-            </TabView.TabStripHeader>
-            <TabView.TabStripFooter>
-                <!-- Drag region; its right edge leaves room for Windows' caption buttons. -->
-                <Grid x:Name="DragRegion" Background="Transparent" MinWidth="188" />
-            </TabView.TabStripFooter>
-        </TabView>
+        <Grid x:Name="Sidebar" Grid.Row="1" Grid.Column="0" Width="240">
+            <ListView
+                x:Name="Servers"
+                Padding="0,0,0,8"
+                SelectionMode="Single"
+                IsItemClickEnabled="True"
+                AutomationProperties.Name="Servers">
+                <ListView.Resources>
+                    <!-- Group headers are disabled rows; keep them at full strength. -->
+                    <x:Double x:Key="ListViewItemDisabledThemeOpacity">1</x:Double>
+                </ListView.Resources>
+            </ListView>
+        </Grid>
 
         <!-- The opaque editing surface, with Notepad's rounded top corners. -->
         <Border
             x:Name="Surface"
             Grid.Row="1"
+            Grid.Column="1"
             CornerRadius="8,8,0,0"
             Background="Black">
             <Grid x:Name="Editors" />

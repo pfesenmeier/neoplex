@@ -292,29 +292,29 @@ look like it belongs.
 
 What to take from it:
 
-- **Title bar with server tabs.** The tab strip sits in the title bar,
-  on the Mica backdrop, with a **+** button after the last tab and
-  Windows' own caption buttons on the right. The selected tab joins the
-  content surface below it, as in Notepad (the WinUI `TabView` look).
-  **Each tab is a connected nvim server** (decided 2026-12-12, WQ22),
-  labelled with the server's name and its host (local, a container, later
-  SSH). **+** opens the server switcher as a popover (hard requirement
+- **Server sidebar.** A collapsible pane on the left, on the Mica
+  backdrop, lists the window's servers, grouped by repo as in the
+  [sidebar concept](design/sidebar.md) (changed 2026-12-14 from
+  title-bar tabs, WQ22). **Each row is a connected nvim server**,
+  labelled with its worktree or workspace and its ref, under a header
+  with the repo and its host (local, a container, later SSH). The title
+  bar holds a button that shows or hides the sidebar (also Ctrl+Shift+S),
+  a **+** button, the window title, and Windows' own caption buttons on
+  the right. **+** opens the server switcher as a menu (hard requirement
   3): connect to a server from discovery or an SSH host, or create a new
-  one, locally or in a container. **X** disconnects: it detaches from a
-  server the window didn't start, and for one it started asks Detach or
-  Quit, with Detach the default. `:connect` inside a tab moves that tab
-  to the new server and reopens the old one in a tab of its own, in the
-  old tab's place, so both stay connected. The moved tab stays selected
-  and sits after it, or, if the new server already had a tab, takes that
-  tab's place, so the server keeps its position (that tab detaches, and
-  its ownership for Quit passes to the moved tab). If
-  the old server is gone by then, its tab closes without a message.
-  `:restart` keeps the tab.
-- **Vertical tabpage bar.** nvim's tabpages (M11, hard requirement 2)
-  are a vertical bar on the left of the editing surface, styled like
-  Edge's vertical tabs: a Fluent pane of tab items with an icon and a
-  title, a new-tab button, and a collapse to icons only. It shows the
-  tabpages of the selected server tab.
+  one, locally or in a container. A row's **X** disconnects: it detaches
+  from a server the window didn't start, and for one it started asks
+  Detach or Quit, with Detach the default. `:connect` inside a server
+  moves that row to the new server and reopens the old one in a row of
+  its own, so both stay connected. If the new server already had a row,
+  the moved row takes its place (that row detaches, and its ownership
+  for Quit passes to the moved row). If the old server is gone by then,
+  its row closes without a message. `:restart` keeps the row.
+- **Tabpage bar on top.** nvim's tabpages (M11, hard requirement 2) are
+  a horizontal tab strip (WinUI `TabView`) along the top of the editing
+  surface, under the title bar, showing the tabpages of the selected
+  server (decided 2026-12-14). The left side belongs to the server
+  sidebar.
 - **Menu bar row.** Under the tabs, Notepad's compact File, Edit, View
   menu bar, with a settings gear at the far right. Items run nvim
   commands (`:w`, `:e`, `<Cmd>…`) rather than doing anything themselves,
@@ -376,7 +376,7 @@ Notepad sets the baseline. Two other Microsoft apps show where it can go:
   (Windows Terminal's Atlas engine, also the W7 reference), and a
   docked pane next to the grid. Look at it for:
   - the **sidebar for tabs and agents** (0.3), as a model for Neoplex's
-    vertical tab bar and the server/workspace sidebar (W11, W14);
+    server/workspace sidebar (W8, W14);
   - the **docked side pane** that sits beside the grid without
     disturbing it, as a model for pane chrome and any future side panels;
   - **live status from the shell** through OSC 7501, to compare with
@@ -599,7 +599,7 @@ Status (2026-12-12): first pass in, not yet tried by hand.
   the close button; since W4b, a window detaches instead from a server it
   didn't start), Ctrl+Shift+O switcher (W4b; Ctrl+Shift+W and O were
   removed in W8 until tab shortcuts are designed), Ctrl+Shift+= / - / 0 text
-  size, Ctrl+Shift+, settings, Ctrl+Shift+F hides or shows the tabs and
+  size, Ctrl+Shift+, settings, Ctrl+Shift+S hides or shows the server sidebar, Ctrl+Shift+F hides or shows the sidebar and
   title bar. Text size and settings are reserved but do nothing until W6
   and W8. Not yet remappable from settings.
 - Clipboard: `ClipboardProvider` in Neoplex.Core, Win32 clipboard in the
@@ -817,7 +817,7 @@ Status (2026-12-12): server tabs in, not yet tried by hand.
   changes this to detach from all (WQ23).
 - Keyboard shortcuts for tabs and the Ctrl+Shift+O switcher are removed
   until they are designed; Ctrl+Shift+T, W and O go to nvim.
-- Still to do: the menu bar row, the status bar, the vertical tabpage
+- Still to do: the menu bar row, the status bar, the tabpage bar on top
   bar (W11), settings, transparency, cursor animation, and the side by
   side check against Notepad.
 
@@ -868,8 +868,8 @@ new branch.
 ### Phase WD: native UI
 
 **W9–W12.** Multigrid, smooth scrolling, pane chrome, `ext_popupmenu`,
-`ext_cmdline`, `ext_messages`, nvim's tabpages in the vertical bar on
-the left (Edge's vertical tabs; the title bar holds server tabs, W8), the status bar in Notepad's style
+`ext_cmdline`, `ext_messages`, nvim's tabpages in a tab strip on top
+of the editing surface (the left side holds the server sidebar, W8), the status bar in Notepad's style
 with segments from `neoplex.nvim`, and pane chrome restyled with Fluent
 tokens (Notepad has no splits, so Rex's pane ideas carry over in
 Windows colors, corners and type). Each is a port of a finished Mac milestone with
@@ -949,7 +949,7 @@ window whose server is `nvim.exe`.
 | WQ14 | How does native nvim get a newer ConPTY? | W2 | Bundle `Microsoft.Windows.Console.ConPTY`'s files in the MSIX and prepend their directory to nvim's `PATH`; install next to `nvim.exe` only on request. **Checked 2026-12-12:** the `PATH` route works with an unpackaged build. `conpty.dll` looks for `OpenConsole.exe` in an architecture folder beside it (`x64\`, `arm64\`), as the package lays it out. Still to check from inside an MSIX install (W13d). |
 | WQ15 | SSH: own Ssh host, and should Neoplex take over `:connect ssh://` on `nvim.exe`? | after W5 | Yes to an Ssh host run by Neoplex with the shared relay (containers stay on the `wslc exec` relay). Don't intercept `:connect ssh://` at first; the switcher and `--server ssh://…` use the Ssh host. Revisit if nvim adds Win32-OpenSSH support. |
 | WQ21 | A WSL container (`wslc`) as the Linux host? | W5 | **Decided 2026-12-12: yes, and the only Linux host** (it replaces the WSL distro host, WQ10). Design in [wslc.md](wslc.md): one user-owned container reached through `wslc exec -i`. **Tested 2026-12-12 (C1–C7):** a running container keeps the session up, `wslc exec -i` is binary-safe, and the relay works. Run `wslc.exe`, not the API: the API can't join the CLI's session, and an API session dies with the app. Projects go in a volume, since Windows bind mounts are as slow as `/mnt/c`. A stopped session or container comes back on the next `wslc` call or `wslc container start`. Left: whether anything starts the session after a real reboot. |
-| WQ22 | What do the title-bar tabs show? | W8 | **Decided 2026-12-12: connected servers.** Each tab holds its own `NvimSession` and grid, so one window can hold several servers (the Mac's one session per window, #6, doesn't carry over). Background tabs stay attached at the window's size, so switching is instant. **+** opens the server switcher as a popover (connect or create); **X** detaches, or asks Detach or Quit for a server the window started. nvim's tabpages move to a vertical bar on the left, styled like Edge's vertical tabs. |
+| WQ22 | What do the title-bar tabs show? | W8 | **Decided 2026-12-12: connected servers. Changed 2026-12-14: they are rows in a collapsible left sidebar, grouped by repo as in the [sidebar concept](design/sidebar.md), not title-bar tabs; the title bar keeps a sidebar button, + and the window title.** Each tab holds its own `NvimSession` and grid, so one window can hold several servers (the Mac's one session per window, #6, doesn't carry over). Background tabs stay attached at the window's size, so switching is instant. **+** opens the server switcher as a popover (connect or create); **X** detaches, or asks Detach or Quit for a server the window started. nvim's tabpages go in a tab strip on top of the editing surface (decided 2026-12-14). |
 | WQ23 | Quitting the app or closing a window: detach from servers Neoplex started, or quit them? | W8b | **Decided 2026-12-12: detach from all.** Servers keep running, so the next launch reattaches at once. **X** → Quit on a tab, or `:qa`, ends a server. Changes W8's current close behavior. A quit setting (detach, quit started servers, ask) comes later ([design](design/server-identity-and-restore.md#customization-later)). |
 | WQ24 | Restored tabs whose server is gone: start them all at launch, or when selected? | W8b | **Decided 2026-12-12: only the selected tab at launch**; the others start when first selected, so launch doesn't boot every container. A resume setting (restore, restore without starting, start fresh; start selected, all or none) comes later. |
 | WQ25 | Where do new worktrees and jj workspaces go? | W8b | **Decided 2026-12-12: next to the main checkout**, `<parent>/<repo>.<name>`, editable in the dialog. A location pattern setting, per destination, comes later. Removing follows Mac #17: an explicit item, server stopped, tree clean, confirm, never delete a branch. |
@@ -983,7 +983,7 @@ layer, one security model and one rule:
 **A web view is a different renderer for an nvim window, never a
 second editor.** Each one sits over the area of an nvim window whose
 buffer stands for it, so splits, tabs, `:close`, `:only`, `<C-w>`
-motions, sessions and `:restart` keep working, and the vertical tab bar
+motions, sessions and `:restart` keep working, and the tabpage bar
 still shows nvim's tabpages (hard requirement 2). Neoplex learns where each
 window is from `win_pos` and `win_float_pos` (`ext_multigrid`, W9),
 draws the web view in that rectangle, and draws nothing from the

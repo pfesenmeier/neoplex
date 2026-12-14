@@ -15,6 +15,7 @@ public static class LuaScripts
     public static string ScreenLayout => Source("screen_layout");
     public static string ServerList => Source("server_list");
     public static string Relay => Source("relay");
+    public static string Messages => Source("messages");
     public static string Run => Source("run");
 
     /// <summary>The names of every embedded script, without ".lua".</summary>

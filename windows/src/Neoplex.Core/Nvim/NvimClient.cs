@@ -127,6 +127,15 @@ public sealed class NvimClient : IDisposable
         public TimeSpan ConnectRetry { get; init; } = TimeSpan.Zero;
         /// <summary>Attach with <c>ext_tabline</c>: nvim stops drawing its tabline row and sends <c>tabline_update</c> instead.</summary>
         public bool ExtTabline { get; init; }
+        /// <summary>Attach with <c>ext_popupmenu</c>: nvim stops drawing its popup menu and sends <c>popupmenu_show</c> instead.</summary>
+        public bool ExtPopupmenu { get; init; }
+        /// <summary>Attach with <c>ext_cmdline</c>: nvim stops drawing the command line and sends <c>cmdline_show</c> instead.</summary>
+        public bool ExtCmdline { get; init; }
+        /// <summary>
+        /// Attach with <c>ext_messages</c>: nvim stops drawing messages and sends <c>msg_show</c> instead.
+        /// It turns on <c>ext_cmdline</c> too. Also watches for noice.nvim or ui2 drawing them (<see cref="MessagesOwner"/>).
+        /// </summary>
+        public bool ExtMessages { get; init; }
     }
 
     public sealed class StartException(string message, Exception? inner = null) : Exception(message, inner);
@@ -182,6 +191,16 @@ public sealed class NvimClient : IDisposable
     public const string DetachedMethod = "neoplex.detached";
     /// <summary>Sent by Lua/run.lua when a command started by <see cref="RunAsync"/> ends.</summary>
     public const string RunMethod = "neoplex.run";
+    /// <summary>Sent by Lua/messages.lua when noice.nvim or ui2 starts or stops drawing messages.</summary>
+    public const string MessagesOwnerMethod = "neoplex.messages_owner";
+
+    /// <summary>
+    /// What inside nvim draws messages and the cmdline: "noice", "ui2", or empty when
+    /// nothing does and the app should. Only watched with <see cref="Options.ExtMessages"/>.
+    /// </summary>
+    public string MessagesOwner { get; private set; } = "";
+    /// <summary><see cref="MessagesOwner"/> changed. On the reader thread.</summary>
+    public event Action<string>? MessagesOwnerChanged;
 
     /// <summary>Commands started by <see cref="RunAsync"/>, by request id, until their result comes.</summary>
     private readonly System.Collections.Concurrent.ConcurrentDictionary<long, TaskCompletionSource<CommandResult>> _runs = new();
@@ -362,11 +381,9 @@ public sealed class NvimClient : IDisposable
             if (Settings.InstallClipboard)
                 await _rpc.RequestAsync("nvim_exec_lua", LuaScripts.Clipboard,
                     MsgPackValue.Array(ClipboardProvider.SetMethod, ClipboardProvider.GetMethod));
-            await _rpc.RequestAsync("nvim_ui_attach",
-                Settings.Columns, Settings.Rows,
-                Settings.ExtTabline
-                    ? MsgPackValue.Map(("ext_linegrid", true), ("ext_tabline", true), ("rgb", true))
-                    : MsgPackValue.Map(("ext_linegrid", true), ("rgb", true)));
+            if (Settings.ExtMessages)
+                MessagesOwner = (await _rpc.RequestAsync("nvim_exec_lua", LuaScripts.Messages, MsgPackValue.Array(ChannelId ?? 0))).StringValue ?? "";
+            await _rpc.RequestAsync("nvim_ui_attach", Settings.Columns, Settings.Rows, AttachOptions(Settings));
             return version;
         }
         catch (StartException)
@@ -430,6 +447,12 @@ public sealed class NvimClient : IDisposable
                 Identity = identity;
                 IdentityChanged?.Invoke(identity);
             }
+            return;
+        }
+        if (method == MessagesOwnerMethod)
+        {
+            MessagesOwner = args.Count > 0 ? args[0].StringValue ?? "" : "";
+            MessagesOwnerChanged?.Invoke(MessagesOwner);
             return;
         }
         if (method != "redraw")
@@ -606,6 +629,31 @@ public sealed class NvimClient : IDisposable
     // MARK: Requests the UI makes. None of them block, and before the connection is up they do nothing.
 
     private void Fire(string method, params MsgPackValue[] args) => _rpc?.Fire(method, args);
+
+    /// <summary>The options map for nvim_ui_attach.</summary>
+    internal static MsgPackValue AttachOptions(Options settings)
+    {
+        var options = new List<(string, MsgPackValue)> { ("ext_linegrid", true), ("rgb", true) };
+        if (settings.ExtTabline) options.Add(("ext_tabline", true));
+        if (settings.ExtPopupmenu) options.Add(("ext_popupmenu", true));
+        if (settings.ExtCmdline || settings.ExtMessages) options.Add(("ext_cmdline", true));
+        if (settings.ExtMessages) options.Add(("ext_messages", true));
+        return MsgPackValue.Map([.. options]);
+    }
+
+    /// <summary>
+    /// Selects a popup menu item with nvim_select_popupmenu_item, as &lt;C-n&gt; and &lt;C-p&gt; would.
+    /// <paramref name="insert"/> puts the word in the text; <paramref name="finish"/> closes the menu.
+    /// </summary>
+    public void SelectPopupMenuItem(int item, bool insert, bool finish) =>
+        Fire("nvim_select_popupmenu_item", item, insert, finish, MsgPackValue.EmptyMap);
+
+    /// <summary>Tells nvim how many items the popup menu shows at once, for &lt;PageUp&gt; and &lt;PageDown&gt;.</summary>
+    public void SetPopupMenuHeight(int height) => Fire("nvim_ui_pum_set_height", height);
+
+    /// <summary>Tells nvim where the popup menu is, in grid cells, so its info float and mouse clicks line up with it.</summary>
+    public void SetPopupMenuBounds(double width, double height, double row, double col) =>
+        Fire("nvim_ui_pum_set_bounds", width, height, row, col);
 
     /// <summary>Sends keys with nvim_input.</summary>
     public void Input(string keys) => Fire("nvim_input", keys);

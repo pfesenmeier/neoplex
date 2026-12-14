@@ -133,6 +133,29 @@ public closed record RedrawEvent
     // Tabline (ext_tabline)
     public sealed record TablineUpdate(Tabline Tabline) : RedrawEvent;
 
+    // Popup menu (ext_popupmenu)
+    public sealed record PopupmenuShow(PopupMenu Menu) : RedrawEvent;
+    public sealed record PopupmenuSelect(int Selected) : RedrawEvent;
+    public sealed record PopupmenuHide : RedrawEvent { public static readonly PopupmenuHide Instance = new(); }
+
+    // Cmdline (ext_cmdline)
+    public sealed record CmdlineShow(Cmdline Cmdline) : RedrawEvent;
+    public sealed record CmdlinePos(int Pos, int Level) : RedrawEvent;
+    public sealed record CmdlineSpecialChar(string Char, bool Shift, int Level) : RedrawEvent;
+    public sealed record CmdlineHide(int Level, bool Abort) : RedrawEvent;
+    public sealed record CmdlineBlockShow(IReadOnlyList<IReadOnlyList<StyledChunk>> Lines) : RedrawEvent;
+    public sealed record CmdlineBlockAppend(IReadOnlyList<StyledChunk> Line) : RedrawEvent;
+    public sealed record CmdlineBlockHide : RedrawEvent { public static readonly CmdlineBlockHide Instance = new(); }
+
+    // Messages (ext_messages)
+    /// <param name="Id">nvim's id as text: it is an integer or a string.</param>
+    public sealed record MsgShow(string Kind, IReadOnlyList<StyledChunk> Content, bool ReplaceLast, bool History, bool Append, string Id) : RedrawEvent;
+    public sealed record MsgClear : RedrawEvent { public static readonly MsgClear Instance = new(); }
+    public sealed record MsgShowmode(IReadOnlyList<StyledChunk> Content) : RedrawEvent;
+    public sealed record MsgShowcmd(IReadOnlyList<StyledChunk> Content) : RedrawEvent;
+    public sealed record MsgRuler(IReadOnlyList<StyledChunk> Content) : RedrawEvent;
+    public sealed record MsgHistoryShow(IReadOnlyList<MessageHistoryEntry> Entries, bool PrevCmd) : RedrawEvent;
+
     public sealed record Unknown(string Name, IReadOnlyList<MsgPackValue> Args) : RedrawEvent;
     public sealed record Malformed(string Name, IReadOnlyList<MsgPackValue> Args) : RedrawEvent;
 
@@ -233,6 +256,61 @@ public closed record RedrawEvent
             case "tabline_update":
                 return DecodeTabline(a) is { } tabline ? new TablineUpdate(tabline) : Bad();
 
+            case "popupmenu_show":
+                return DecodePopupMenu(a) is { } menu ? new PopupmenuShow(menu) : Bad();
+            case "popupmenu_select":
+                return Int(0) is int selected ? new PopupmenuSelect(selected) : Bad();
+            case "popupmenu_hide":
+                return PopupmenuHide.Instance;
+
+            case "cmdline_show":
+                if (Chunks(At(0)) is not { } content || Int(1) is not int pos || Int(5) is not int level) return Bad();
+                return new CmdlineShow(new Cmdline(content, pos, Str(2) ?? "", Str(3) ?? "", Int(4) ?? 0, level, Int(6) ?? 0));
+            case "cmdline_pos":
+                return Int(0) is int cpos && Int(1) is int plevel ? new CmdlinePos(cpos, plevel) : Bad();
+            case "cmdline_special_char":
+                return Str(0) is string special && Int(2) is int slevel
+                    ? new CmdlineSpecialChar(special, At(1)?.BoolValue ?? false, slevel) : Bad();
+            case "cmdline_hide":
+                return Int(0) is int hlevel ? new CmdlineHide(hlevel, At(1)?.BoolValue ?? false) : Bad();
+            case "cmdline_block_show":
+                if (At(0)?.ArrayValue is not { } rawLines) return Bad();
+                var blockLines = new List<IReadOnlyList<StyledChunk>>(rawLines.Count);
+                foreach (var line in rawLines)
+                {
+                    if (Chunks(line) is not { } chunks) return Bad();
+                    blockLines.Add(chunks);
+                }
+                return new CmdlineBlockShow(blockLines);
+            case "cmdline_block_append":
+                return Chunks(At(0)) is { } appended ? new CmdlineBlockAppend(appended) : Bad();
+            case "cmdline_block_hide":
+                return CmdlineBlockHide.Instance;
+
+            case "msg_show":
+                if (Str(0) is not string kind || Chunks(At(1)) is not { } msg) return Bad();
+                return new MsgShow(kind, msg, At(2)?.BoolValue ?? false, At(3)?.BoolValue ?? false,
+                    At(4)?.BoolValue ?? false, IdText(At(5)));
+            case "msg_clear":
+                return MsgClear.Instance;
+            case "msg_showmode":
+                return Chunks(At(0)) is { } showmode ? new MsgShowmode(showmode) : Bad();
+            case "msg_showcmd":
+                return Chunks(At(0)) is { } cmd ? new MsgShowcmd(cmd) : Bad();
+            case "msg_ruler":
+                return Chunks(At(0)) is { } ruler ? new MsgRuler(ruler) : Bad();
+            case "msg_history_show":
+                if (At(0)?.ArrayValue is not { } rawEntries) return Bad();
+                var entries = new List<MessageHistoryEntry>(rawEntries.Count);
+                foreach (var entry in rawEntries)
+                {
+                    if (!entry.TryGetArray(out var parts) || parts.Length < 2 || parts[0].StringValue is not string ekind
+                        || Chunks(parts[1]) is not { } echunks)
+                        return Bad();
+                    entries.Add(new MessageHistoryEntry(ekind, echunks, parts.Length > 2 && parts[2].BoolValue == true));
+                }
+                return new MsgHistoryShow(entries, At(1)?.BoolValue ?? false);
+
             default:
                 return SimpleNames.Contains(name) ? new Simple(name) : new Unknown(name, a);
         }
@@ -258,6 +336,46 @@ public closed record RedrawEvent
                 if (b["buffer"] is { } bh && NvimHandle.TryFrom(bh, out var buffer))
                     buffers.Add(new TablineBuffer(buffer, b["name"]?.StringValue ?? ""));
         return new Tabline(current, tabs, currentBuffer, buffers);
+    }
+
+    /// <summary>Highlighted text: <c>[[attr_id, text, hl_id], ...]</c>. Null when it isn't that shape.</summary>
+    private static List<StyledChunk>? Chunks(MsgPackValue? value)
+    {
+        if (value?.ArrayValue is not { } raw) return null;
+        var chunks = new List<StyledChunk>(raw.Count);
+        foreach (var item in raw)
+        {
+            if (!item.TryGetArray(out var parts) || parts.Length < 2 || parts[0].IntValue is not int attr
+                || parts[1].StringValue is not string text)
+                return null;
+            chunks.Add(new StyledChunk(attr, text));
+        }
+        return chunks;
+    }
+
+    /// <summary>A message id, which nvim sends as an integer or a string.</summary>
+    private static string IdText(MsgPackValue? value) =>
+        value?.StringValue ?? value?.Int64Value?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "";
+
+    /// <summary>
+    /// <c>[items, selected, row, col, grid]</c>, where each item is
+    /// <c>[word, kind, menu, info]</c>.
+    /// </summary>
+    private static PopupMenu? DecodePopupMenu(MsgPackValue[] a)
+    {
+        if (a.Length < 5 || a[0].ArrayValue is not { } rawItems || a[1].IntValue is not int selected
+            || a[2].IntValue is not int row || a[3].IntValue is not int col || a[4].IntValue is not int grid)
+            return null;
+        var items = new PopupMenuItem[rawItems.Count];
+        for (int i = 0; i < items.Length; i++)
+        {
+            if (!rawItems[i].TryGetArray(out var parts) || parts.Length == 0 || parts[0].StringValue is not string word) return null;
+            items[i] = new PopupMenuItem(word,
+                parts.Length > 1 ? parts[1].StringValue ?? "" : "",
+                parts.Length > 2 ? parts[2].StringValue ?? "" : "",
+                parts.Length > 3 ? parts[3].StringValue ?? "" : "");
+        }
+        return new PopupMenu(items, selected, row, col, grid);
     }
 }
 

@@ -60,6 +60,30 @@ public sealed class UiModel
     public bool MouseEnabled { get; private set; }
     /// <summary>nvim's tabpages and buffers, with <c>ext_tabline</c>. Not part of the text snapshot.</summary>
     public Tabline Tabline { get; private set; } = Tabline.Empty;
+    /// <summary>nvim's popup menu while it is shown, with <c>ext_popupmenu</c>. Not part of the text snapshot.</summary>
+    public PopupMenu? PopupMenu { get; private set; }
+    /// <summary>
+    /// The messages on screen, oldest first, with <c>ext_messages</c>. The app
+    /// decides how long each one stays; <c>msg_clear</c> empties the list.
+    /// Not part of the text snapshot, nor are the message and cmdline state below.
+    /// </summary>
+    public IReadOnlyList<Message> Messages { get; private set; } = [];
+    /// <summary>'showmode' and recording messages ("-- INSERT --", "recording @q"), or empty.</summary>
+    public IReadOnlyList<StyledChunk> Showmode { get; private set; } = [];
+    /// <summary>'showcmd' text: the keys of a pending command, or empty.</summary>
+    public IReadOnlyList<StyledChunk> Showcmd { get; private set; } = [];
+    /// <summary>The 'ruler' when no statusline has room for it, or empty.</summary>
+    public IReadOnlyList<StyledChunk> Ruler { get; private set; } = [];
+    /// <summary>The last <c>:messages</c> or <c>g&lt;</c> output, and a serial that is new each time it is sent.</summary>
+    public (long Serial, IReadOnlyList<MessageHistoryEntry> Entries)? MessageHistory { get; private set; }
+    /// <summary>The open command lines, outermost first. Empty when none is open.</summary>
+    public IReadOnlyList<Cmdline> Cmdlines { get; private set; } = [];
+    /// <summary>The innermost open command line: the one being typed in.</summary>
+    public Cmdline? Cmdline => Cmdlines.Count > 0 ? Cmdlines[^1] : null;
+    /// <summary>Lines shown above the command line while one is being typed in a block, as in <c>:function</c>.</summary>
+    public IReadOnlyList<IReadOnlyList<StyledChunk>> CmdlineBlock { get; private set; } = [];
+    /// <summary>Message serials, unique across models, so an app that moves to a new server never mistakes an old serial for a new one.</summary>
+    private static long s_messageSerial;
     /// <summary>How many <c>flush</c> events have been applied.</summary>
     public int FlushCount { get; private set; }
 
@@ -84,6 +108,14 @@ public sealed class UiModel
             Busy = Busy,
             MouseEnabled = MouseEnabled,
             Tabline = Tabline,
+            PopupMenu = PopupMenu,
+            Messages = Messages,
+            Showmode = Showmode,
+            Showcmd = Showcmd,
+            Ruler = Ruler,
+            MessageHistory = MessageHistory,
+            Cmdlines = Cmdlines,
+            CmdlineBlock = CmdlineBlock,
             FlushCount = FlushCount,
             _highlights = _highlights,
             _highlightGroups = _highlightGroups,
@@ -187,6 +219,59 @@ public sealed class UiModel
             case RedrawEvent.TablineUpdate t:
                 Tabline = t.Tabline;
                 break;
+            case RedrawEvent.PopupmenuShow p:
+                PopupMenu = p.Menu;
+                break;
+            case RedrawEvent.PopupmenuSelect ps:
+                if (PopupMenu is { } shown) PopupMenu = shown with { Selected = ps.Selected };
+                break;
+            case RedrawEvent.PopupmenuHide:
+                PopupMenu = null;
+                break;
+
+            case RedrawEvent.CmdlineShow cs:
+                Cmdlines = [.. Cmdlines.Where(c => c.Level < cs.Cmdline.Level), cs.Cmdline];
+                break;
+            case RedrawEvent.CmdlinePos cp:
+                Cmdlines = [.. Cmdlines.Select(c => c.Level == cp.Level ? c with { Pos = cp.Pos } : c)];
+                break;
+            case RedrawEvent.CmdlineSpecialChar sc:
+                Cmdlines = [.. Cmdlines.Select(c => c.Level == sc.Level ? c with { SpecialChar = sc.Char, SpecialShift = sc.Shift } : c)];
+                break;
+            case RedrawEvent.CmdlineHide ch:
+                Cmdlines = [.. Cmdlines.Where(c => c.Level < ch.Level)];
+                // The question before a confirm() or :confirm prompt is answered once its prompt closes.
+                if (Cmdlines.Count == 0 && Messages.Any(m => m.Kind == "confirm"))
+                    Messages = [.. Messages.Where(m => m.Kind != "confirm")];
+                break;
+            case RedrawEvent.CmdlineBlockShow bs:
+                CmdlineBlock = bs.Lines;
+                break;
+            case RedrawEvent.CmdlineBlockAppend ba:
+                CmdlineBlock = [.. CmdlineBlock, ba.Line];
+                break;
+            case RedrawEvent.CmdlineBlockHide:
+                CmdlineBlock = [];
+                break;
+
+            case RedrawEvent.MsgShow ms:
+                ShowMessage(ms);
+                break;
+            case RedrawEvent.MsgClear:
+                Messages = [];
+                break;
+            case RedrawEvent.MsgShowmode sm:
+                Showmode = sm.Content;
+                break;
+            case RedrawEvent.MsgShowcmd sc:
+                Showcmd = sc.Content;
+                break;
+            case RedrawEvent.MsgRuler mr:
+                Ruler = mr.Content;
+                break;
+            case RedrawEvent.MsgHistoryShow mh:
+                MessageHistory = (Interlocked.Increment(ref s_messageSerial), mh.Entries);
+                break;
             case RedrawEvent.Flush:
                 FlushCount++;
                 break;
@@ -197,6 +282,33 @@ public sealed class UiModel
                 or RedrawEvent.Restart or RedrawEvent.Connect or RedrawEvent.Unknown or RedrawEvent.Malformed:
                 break;
         }
+    }
+
+    /// <summary>The most messages kept on screen; older ones drop off.</summary>
+    internal const int MaxMessages = 50;
+
+    /// <summary>Applies <c>msg_show</c> following <c>:h ui-messages</c>.</summary>
+    private void ShowMessage(RedrawEvent.MsgShow ms)
+    {
+        // An empty message (:echo "") clears what's on screen.
+        if (ms.Kind == "empty")
+        {
+            Messages = [];
+            return;
+        }
+        var list = Messages.ToList();
+        var message = new Message(Interlocked.Increment(ref s_messageSerial), ms.Kind, ms.Content, ms.Id, ms.History);
+        int same = ms.Id.Length > 0 ? list.FindIndex(m => m.Id == ms.Id) : -1;
+        if (same >= 0)
+            list[same] = message;
+        else if (ms.Append && list.Count > 0)
+            list[^1] = list[^1] with { Serial = message.Serial, Content = [.. list[^1].Content, .. ms.Content] };
+        else if (ms.ReplaceLast && list.Count > 0)
+            list[^1] = message;
+        else
+            list.Add(message);
+        if (list.Count > MaxMessages) list.RemoveRange(0, list.Count - MaxMessages);
+        Messages = list;
     }
 
     /// <summary>The cursor style for the current mode.</summary>

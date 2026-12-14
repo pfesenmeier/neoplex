@@ -22,6 +22,7 @@
         -->
         <Border
             x:Name="InputBorder"
+            Canvas.ZIndex="10"
             HorizontalAlignment="Left"
             VerticalAlignment="Top"
             IsHitTestVisible="False"
@@ -46,6 +47,164 @@
                     <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="Transparent" />
                 </TextBox.Resources>
             </TextBox>
+        </Border>
+        <!--
+            Messages (ext_messages, M10c). Short ones are toasts at the bottom right
+            that fade on their own; long ones (:ls, :messages, shell output) go in a
+            panel along the bottom that stays until the next key. None take focus:
+            keys always go to nvim.
+        -->
+        <Border
+            x:Name="ShowmodeBorder"
+            HorizontalAlignment="Left"
+            VerticalAlignment="Bottom"
+            Visibility="Collapsed"
+            IsHitTestVisible="False"
+            Padding="8,2"
+            CornerRadius="{StaticResource ControlCornerRadius}"
+            BorderThickness="1"
+            BorderBrush="{ThemeResource SurfaceStrokeColorFlyoutBrush}">
+            <TextBlock x:Name="ShowmodeText" TextWrapping="NoWrap" />
+        </Border>
+        <Border
+            x:Name="ShowcmdBorder"
+            HorizontalAlignment="Right"
+            VerticalAlignment="Bottom"
+            Visibility="Collapsed"
+            IsHitTestVisible="False"
+            Padding="8,2"
+            CornerRadius="{StaticResource ControlCornerRadius}"
+            BorderThickness="1"
+            BorderBrush="{ThemeResource SurfaceStrokeColorFlyoutBrush}">
+            <TextBlock x:Name="ShowcmdText" TextWrapping="NoWrap" />
+        </Border>
+        <StackPanel
+            x:Name="Toasts"
+            HorizontalAlignment="Right"
+            VerticalAlignment="Bottom"
+            MaxWidth="520"
+            Spacing="6">
+            <StackPanel.ChildrenTransitions>
+                <TransitionCollection>
+                    <AddDeleteThemeTransition />
+                </TransitionCollection>
+            </StackPanel.ChildrenTransitions>
+        </StackPanel>
+        <Border
+            x:Name="MessagePanel"
+            HorizontalAlignment="Stretch"
+            VerticalAlignment="Bottom"
+            Visibility="Collapsed"
+            CornerRadius="{StaticResource OverlayCornerRadius}"
+            BorderThickness="1"
+            BorderBrush="{ThemeResource SurfaceStrokeColorFlyoutBrush}"
+            Translation="0,0,32">
+            <Border.Shadow>
+                <ThemeShadow />
+            </Border.Shadow>
+            <Grid>
+                <ScrollViewer
+                    x:Name="MessagePanelScroll"
+                    Padding="14,10,40,10"
+                    IsTabStop="False"
+                    HorizontalScrollMode="Auto"
+                    HorizontalScrollBarVisibility="Auto"
+                    VerticalScrollBarVisibility="Auto">
+                    <StackPanel x:Name="MessagePanelLines" Spacing="6" />
+                </ScrollViewer>
+                <Button
+                    x:Name="MessagePanelClose"
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Top"
+                    Margin="4"
+                    Padding="8"
+                    Background="Transparent"
+                    BorderThickness="0"
+                    IsTabStop="False"
+                    AllowFocusOnInteraction="False"
+                    ToolTipService.ToolTip="Close"
+                    AutomationProperties.Name="Close messages">
+                    <FontIcon Glyph="&#xE711;" FontSize="12" />
+                </Button>
+            </Grid>
+        </Border>
+        <!--
+            nvim's command line (ext_cmdline, M10b), as a box at the top of the editor
+            like a command palette. It shows nvim's state only: keys still go to nvim,
+            which edits the line. The question before a confirm() prompt and the lines
+            of a :function being typed show above the line.
+        -->
+        <Border
+            x:Name="CmdlineBorder"
+            HorizontalAlignment="Left"
+            VerticalAlignment="Top"
+            Visibility="Collapsed"
+            IsHitTestVisible="False"
+            Padding="12,8"
+            CornerRadius="{StaticResource OverlayCornerRadius}"
+            BorderThickness="1"
+            BorderBrush="{ThemeResource SurfaceStrokeColorFlyoutBrush}"
+            Translation="0,0,32">
+            <Border.Shadow>
+                <ThemeShadow />
+            </Border.Shadow>
+            <StackPanel x:Name="CmdlineLines" Spacing="4" />
+        </Border>
+        <!--
+            nvim's popup menu (ext_popupmenu, M10a): completion and the wildmenu, as a
+            Fluent flyout over the grid. Keyboard focus stays in Input, so keys still go
+            to nvim, which moves the selection; a click picks an item through nvim.
+        -->
+        <Border
+            x:Name="PopupMenuBorder"
+            HorizontalAlignment="Left"
+            VerticalAlignment="Top"
+            Visibility="Collapsed"
+            CornerRadius="{StaticResource OverlayCornerRadius}"
+            BorderThickness="1"
+            BorderBrush="{ThemeResource SurfaceStrokeColorFlyoutBrush}"
+            Translation="0,0,32">
+            <Border.Shadow>
+                <ThemeShadow />
+            </Border.Shadow>
+            <ListView
+                x:Name="PopupMenuList"
+                SelectionMode="Single"
+                IsItemClickEnabled="True"
+                IsTabStop="False"
+                AllowFocusOnInteraction="False"
+                Padding="0,2"
+                ScrollViewer.VerticalScrollBarVisibility="Auto"
+                AutomationProperties.Name="Completions">
+                <ListView.ItemContainerStyle>
+                    <Style TargetType="ListViewItem">
+                        <Setter Property="MinHeight" Value="0" />
+                        <Setter Property="Padding" Value="8,0" />
+                        <Setter Property="Margin" Value="0" />
+                        <Setter Property="IsTabStop" Value="False" />
+                        <Setter Property="AllowFocusOnInteraction" Value="False" />
+                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                    </Style>
+                </ListView.ItemContainerStyle>
+            </ListView>
+        </Border>
+        <!-- The selected item's documentation ('info'), beside the menu. -->
+        <Border
+            x:Name="PopupInfoBorder"
+            HorizontalAlignment="Left"
+            VerticalAlignment="Top"
+            Visibility="Collapsed"
+            MaxWidth="480"
+            Padding="10,6"
+            IsHitTestVisible="False"
+            CornerRadius="{StaticResource OverlayCornerRadius}"
+            BorderThickness="1"
+            BorderBrush="{ThemeResource SurfaceStrokeColorFlyoutBrush}"
+            Translation="0,0,32">
+            <Border.Shadow>
+                <ThemeShadow />
+            </Border.Shadow>
+            <TextBlock x:Name="PopupInfo" TextWrapping="Wrap" />
         </Border>
         <!-- Shown only when nvim can't be started or has failed. -->
         <TextBlock

@@ -94,6 +94,8 @@ public sealed partial class EditorView : UserControl, IDisposable
             End();
         };
 
+        InitPopupMenu();
+        InitMessages();
         Canvas.Draw += OnDraw;
         Canvas.SizeChanged += (_, _) => OnCanvasSizeChanged();
         bool started = false;
@@ -267,6 +269,8 @@ public sealed partial class EditorView : UserControl, IDisposable
             RecordPath = _args.RecordPath,
             InstallClipboard = true,
             ExtTabline = true,
+            ExtPopupmenu = true,
+            ExtMessages = true,
         }, OnSessionEvent)
         {
             RequestHandler = (method, args) => ClipboardProvider.Handle(_clipboard, method, args),
@@ -438,7 +442,9 @@ public sealed partial class EditorView : UserControl, IDisposable
         var background = GridRenderer.ToColor(snapshot.DefaultColors.Background);
         Root.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(background);
         Canvas.ClearColor = background;
+        UpdateMessages(snapshot, old);
         PlaceInput(snapshot);
+        if (old?.PopupMenu != snapshot.PopupMenu || (snapshot.PopupMenu is not null && old?.DefaultColors != snapshot.DefaultColors)) UpdatePopupMenu(snapshot);
         Canvas.Invalidate();
         if (old is null || old.Title != snapshot.Title || old.DefaultColors.Background != snapshot.DefaultColors.Background)
             Changed?.Invoke(this);
@@ -569,6 +575,7 @@ public sealed partial class EditorView : UserControl, IDisposable
     /// </summary>
     private void OnCanvasSizeChanged()
     {
+        if (_snapshot is { } snapshot) PlaceMessageOverlays(snapshot);
         if (Environment.TickCount64 - _lastResize >= ResizeInterval.TotalMilliseconds) SendSize();
         _resizeTimer.Stop();
         _resizeTimer.Start();
@@ -595,7 +602,9 @@ public sealed partial class EditorView : UserControl, IDisposable
 
     private void OnDraw(CanvasControl sender, CanvasDrawEventArgs args)
     {
-        if (_snapshot is { } snapshot) _renderer.Draw(args.DrawingSession, snapshot, _focused, _cursorOn);
+        // nvim's cursor is in the command line box while one is open, so the grid shows none.
+        if (_snapshot is { } snapshot)
+            _renderer.Draw(args.DrawingSession, snapshot, _focused || ShowsCmdline, _cursorOn && !ShowsCmdline);
     }
 
     // MARK: Cursor blink
@@ -684,6 +693,7 @@ public sealed partial class EditorView : UserControl, IDisposable
         {
             case KeyAction.Input input:
                 // Dropped while moving between servers, as the Mac app does.
+                NoteKeyForMessages(input.Keys);
                 Client?.Input(input.Keys);
                 e.Handled = true;
                 break;
@@ -706,7 +716,11 @@ public sealed partial class EditorView : UserControl, IDisposable
         if (Client is not { } client) return;
         // Named keys and chords went through KeyDown; a control character here is a leftover.
         text = string.Concat(text.Where(c => c >= ' ' && c != '\x7f'));
-        if (text.Length > 0) client.Input(KeyTranslator.Escape(text));
+        if (text.Length > 0)
+        {
+            NoteKeyForMessages(text);
+            client.Input(KeyTranslator.Escape(text));
+        }
     }
 
     private void SetComposing(bool composing)
@@ -735,6 +749,12 @@ public sealed partial class EditorView : UserControl, IDisposable
         var m = _renderer.Metrics;
         var cursor = snapshot.Cursor;
         InputBorder.Margin = new Thickness(GridRenderer.Padding + cursor.Col * m.CellWidth, GridRenderer.Padding + cursor.Row * m.CellHeight, 0, 0);
+        // While nvim's command line box is open, typing goes there, so an IME composes over it.
+        if (CmdlineBorder.Visibility == Visibility.Visible)
+        {
+            var box = CmdlineBorder.Margin;
+            InputBorder.Margin = new Thickness(box.Left + CmdlineBorder.Padding.Left, box.Top + CmdlineBorder.Padding.Top, 0, 0);
+        }
         var colors = snapshot.DefaultColors;
         InputBorder.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(GridRenderer.ToColor(colors.Background));
         Input.Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(GridRenderer.ToColor(colors.Foreground));
@@ -833,6 +853,7 @@ public sealed partial class EditorView : UserControl, IDisposable
     private void OnPointerPressed(object sender, PointerRoutedEventArgs e)
     {
         Input.Focus(FocusState.Pointer);
+        DismissPanel();
         if (!MouseActive) return;
         var props = e.GetCurrentPoint(Canvas).Properties;
         _mouseButton = props.IsLeftButtonPressed ? "left" : props.IsRightButtonPressed ? "right" : props.IsMiddleButtonPressed ? "middle" : null;

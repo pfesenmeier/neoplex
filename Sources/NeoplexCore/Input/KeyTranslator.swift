@@ -50,7 +50,7 @@ public enum KeyAction: Sendable, Equatable {
     /// Hand the event to the text input system. It may type text, start a
     /// dead key or IME composition, or do nothing.
     case text
-    /// One of the Cmd shortcuts the app keeps (open-questions.md #5). Leave
+    /// One of the Cmd shortcuts the app keeps. Leave
     /// it to the menu; nvim never sees it.
     case appShortcut
 }

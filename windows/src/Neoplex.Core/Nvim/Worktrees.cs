@@ -9,7 +9,7 @@ public sealed record Worktree(string Name, string Path, string? Ref, bool IsMain
 
 /// <summary>
 /// The git and jj commands for listing and adding worktrees and workspaces,
-/// and reading their output (docs/design/server-identity-and-restore.md, part 4).
+/// and reading their output.
 /// The commands run on the tab's own server through <see cref="NvimClient.RunAsync"/>.
 /// </summary>
 public static class Worktrees

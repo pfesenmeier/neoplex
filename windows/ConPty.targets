@@ -1,7 +1,6 @@
 <Project>
   <!--
-    The newer ConPTY from the Windows Terminal project, for nvim's :terminal
-    (docs/windows.md, ConPTY for :terminal). Copied into conpty\ next to the
+    The newer ConPTY from the Windows Terminal project, for nvim's :terminal. Copied into conpty\ next to the
     exe, never the exe's own folder, so putting it on nvim's PATH exposes
     nothing else. conpty.dll looks for OpenConsole.exe in an architecture
     folder beside it; an x64 build also ships the ARM64 one, as the package

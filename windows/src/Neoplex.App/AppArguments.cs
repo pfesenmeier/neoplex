@@ -7,8 +7,8 @@ namespace Neoplex.App;
 /// Command line: <c>Neoplex [--nvim path] [--host windows|wsl:distro] [--folder dir] [--server address] [--record file.nvrec] [--allow-old-nvim] [files...]</c>.
 /// The same flags as the Mac app where they exist there. --server attaches to a running
 /// server instead of starting one; closing that window detaches and leaves it running.
-/// Without --server a new server starts where the settings say (docs/design/hosts.md,
-/// Settings); --host, --folder and --nvim override that. --folder is a Windows path, or
+/// Without --server a new server starts where the settings say; --host, --folder
+/// and --nvim override that. --folder is a Windows path, or
 /// one in the host's own style; files are Windows paths, translated for the host.
 /// </summary>
 public sealed record AppArguments(string? Nvim, string? Server, string? RecordPath, bool AllowOldNvim, IReadOnlyList<string> Files)

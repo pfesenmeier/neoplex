@@ -2,7 +2,7 @@ namespace Neoplex.Core.Nvim;
 
 /// <summary>
 /// Where a running nvim server listens, written so it says which host it
-/// lives on (docs/design/hosts.md, Addresses). Windows addresses stay bare,
+/// lives on. Windows addresses stay bare,
 /// as nvim.exe prints them: <c>//./pipe/nvim.4242.0</c>, <c>\\.\pipe\name</c>,
 /// <c>host:port</c>. <c>wsl://Ubuntu/run/user/1000/nvim.123.0</c> is a socket
 /// in a WSL distro, reached through the relay. <c>ssh://host</c> is

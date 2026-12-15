@@ -6,7 +6,7 @@ namespace Neoplex.Core.Tests;
 /// <summary>
 /// The Mac app's recordings in fixtures/replay, replayed into the C# model.
 /// Each must give the same text as nvim's own screen (.screen) and a
-/// byte-identical .snapshot to the Swift model (docs/windows.md, Conformance).
+/// byte-identical .snapshot to the Swift model.
 /// </summary>
 public class ReplayFixtureTests
 {

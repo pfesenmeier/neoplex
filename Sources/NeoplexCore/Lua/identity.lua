@@ -1,5 +1,5 @@
--- Where this server is working: its cwd, and the git or jj repo around it
--- (docs/design/server-identity-and-restore.md). Reads files only, so it is
+-- Where this server is working: its cwd, and the git or jj repo around it.
+-- Reads files only, so it is
 -- quick and never starts a process.
 -- Argument: a UI's channel id, or nothing. With a channel, also sends
 -- 'neoplex.identity' to it whenever the global cwd changes.

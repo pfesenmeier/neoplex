@@ -20,8 +20,8 @@ public sealed record KnownServer(string Address, int? Pid = null, long Active = 
 }
 
 /// <summary>
-/// Finds the servers :connect would offer, on every host, for the switcher
-/// (docs/design/hosts.md). Windows' pipes are scanned and probed; each running
+/// Finds the servers :connect would offer, on every host, for the switcher.
+/// Windows' pipes are scanned and probed; each running
 /// WSL distro lists its own sockets (a stopped distro isn't started for it);
 /// SSH hosts come from ~/.ssh/config. With a server attached, that server's
 /// own <c>serverlist({info = true})</c> is asked too.

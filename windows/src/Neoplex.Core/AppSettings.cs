@@ -7,8 +7,7 @@ namespace Neoplex.Core;
 /// <summary>
 /// The settings page's choices, kept in <c>%LOCALAPPDATA%\Neoplex\settings.json</c>.
 /// A missing or broken file means the defaults. Settings say what a new
-/// server runs, not which world Neoplex is in: changing them needs no restart
-/// (docs/design/hosts.md, Settings).
+/// server runs, not which world Neoplex is in: changing them needs no restart.
 /// </summary>
 public sealed record AppSettings
 {

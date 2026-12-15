@@ -4,7 +4,7 @@ using System.Text;
 namespace Neoplex.Core.Nvim;
 
 /// <summary>
-/// WSL → Windows (docs/design/hosts.md, Bridges): Unix sockets in one distro
+/// WSL → Windows: Unix sockets in one distro
 /// that lead to nvim servers on Windows, so nvim in the distro can
 /// <c>:connect</c> to them. One process per distro, Lua/bridge.lua run by the
 /// distro's own nvim, carries every socket; adding or removing one is a line

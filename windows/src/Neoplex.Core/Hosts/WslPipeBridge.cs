@@ -3,7 +3,7 @@ using System.IO.Pipes;
 namespace Neoplex.Core.Nvim;
 
 /// <summary>
-/// Windows → WSL (docs/design/hosts.md, Bridges): a named pipe on Windows
+/// Windows → WSL: a named pipe on Windows
 /// that leads to one nvim server in a distro, so nvim.exe can <c>:connect</c>
 /// to it. Served in-process: each connection runs the Lua relay into the
 /// distro, as Neoplex's own connections do. The pipe lives as long as this

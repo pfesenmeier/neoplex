@@ -7,8 +7,8 @@ using Neoplex.Core.Nvim;
 namespace Neoplex.Core.Tests;
 
 /// <summary>
-/// :restart, :connect and :detach against a real nvim.exe (docs/windows.md,
-/// W4b; roadmap M4b). Skipped when there is no nvim on PATH.
+/// :restart, :connect and :detach against a real nvim.exe. Skipped when there
+/// is no nvim on PATH.
 /// </summary>
 public class NvimSessionTests
 {

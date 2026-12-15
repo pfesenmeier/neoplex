@@ -1,7 +1,7 @@
 # Neoplex for Windows
 
-A native Windows client for Neovim, in C# and WinUI 3. The plan, with its
-milestones (W0–W16) and open questions, is in [docs/windows.md](../docs/windows.md).
+A native Windows client for Neovim, in C# and WinUI 3. What's left to do
+is in the [top-level README](../README.md#windows).
 
 ## Status
 
@@ -13,7 +13,7 @@ The first slice of W1 and W2:
   `nvim --embed` client, and the Lua both apps send, embedded from
   `Sources/NeoplexCore/Lua`. Ported from `Sources/NeoplexCore`.
 - **Conformance:** the shared key table `fixtures/keys.json`, and the
-  recordings in `fixtures/replay` ([formats](../docs/recording-format.md)), which replay to
+  recordings in `fixtures/replay`, which replay to
   the same screen nvim reported and to a **byte-identical** `.snapshot`
   (`ReplayFixtureTests`).
 - **Neoplex.App** (WinUI 3, unpackaged): one window on one embedded nvim.
@@ -38,7 +38,7 @@ new server over its named pipe or TCP address, and `--server <addr>`
 attaches to a running server.
 
 WSL (W5): Windows and every installed distro are available at once, with
-no mode (see docs/design/hosts.md). `--host wsl:<distro>` starts the new
+no mode. `--host wsl:<distro>` starts the new
 server in that distro (`--host windows` on Windows); with no `--host` the
 default server from Settings starts. A WSL server's address is
 `wsl://<distro>/<socket>`, reached through `relay.lua` run by the
@@ -51,11 +51,9 @@ through a socket in `$XDG_RUNTIME_DIR/neoplex/win/`. `WslTests` runs
 against `NEOPLEX_TEST_DISTRO` or the default distro and skips without
 WSL or nvim there.
 
-Not yet: font lookup by full name (`guifont=JetBrains_Mono_Bold`), the Direct3D renderer, the Notepad-style chrome. See
-the roadmap in docs/windows.md.
+Not yet: font lookup by full name (`guifont=JetBrains_Mono_Bold`), the Direct3D renderer, the Notepad-style chrome.
 
-The renderer is Win2D for now, which docs/windows.md (WQ4) allows for W2;
-Vortice Direct2D/Direct3D replaces it in W7.
+The renderer is Win2D for now; a Direct3D renderer will replace it.
 
 ## Build and run
 

@@ -7,9 +7,8 @@ using Neoplex.Core.Nvim;
 namespace Neoplex.App;
 
 /// <summary>
-/// The shown server's name in the title bar (docs/design/server-identity-and-restore.md,
-/// part 4): New worktree or workspace, the existing ones, a new server in the
-/// same folder, the folder's path, and Detach or Quit.
+/// The shown server's name in the title bar: New worktree or workspace, the
+/// existing ones, a new server in the same folder, the folder's path, and Detach or Quit.
 /// </summary>
 public sealed partial class MainWindow
 {

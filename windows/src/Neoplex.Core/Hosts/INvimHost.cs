@@ -3,7 +3,7 @@ using System.Diagnostics;
 namespace Neoplex.Core.Nvim;
 
 /// <summary>
-/// Where nvim runs and how to reach servers there (docs/design/hosts.md).
+/// Where nvim runs and how to reach servers there.
 /// Everything that depends on the host lives behind this interface; nothing
 /// else asks "is this WSL?".
 /// </summary>

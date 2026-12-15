@@ -4,7 +4,7 @@ using System.Text.Json.Serialization;
 namespace Neoplex.Core.Nvim;
 
 /// <summary>
-/// Which host a server runs on: Windows, or a WSL distro (docs/design/hosts.md).
+/// Which host a server runs on: Windows, or a WSL distro.
 /// Written as <c>windows</c> or <c>wsl:Ubuntu</c> in settings and recent.json.
 /// </summary>
 [JsonConverter(typeof(HostIdJsonConverter))]

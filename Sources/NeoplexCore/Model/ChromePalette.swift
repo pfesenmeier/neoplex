@@ -1,8 +1,7 @@
 import Foundation
 
 /// The window's chrome colors, worked out from nvim's background and the
-/// window settings (M8). Numbers come from Rex, measured in
-/// docs/design/rex.md.
+/// window settings (M8). Numbers are measured from Rex.
 ///
 /// The grid sits on a card in nvim's own background, with a frame around
 /// it. In Glass the frame is a little lighter than a dark card (darker than

@@ -3,8 +3,8 @@ using Neoplex.Core.MsgPack;
 namespace Neoplex.Core.Nvim;
 
 /// <summary>
-/// Where a server is working, as Lua/identity.lua reports it from inside nvim
-/// (docs/design/server-identity-and-restore.md). Paths use forward slashes,
+/// Where a server is working, as Lua/identity.lua reports it from inside nvim.
+/// Paths use forward slashes,
 /// in the server's own style.
 /// </summary>
 /// <param name="Cwd">The server's global cwd, not one window's :lcd.</param>

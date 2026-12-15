@@ -2,7 +2,7 @@ namespace Neoplex.Core.Nvim;
 
 /// <summary>
 /// Keeps the bridges between Windows and WSL, and the distros' keep-alives,
-/// matched to what Neoplex is showing (docs/design/hosts.md, When a bridge is needed).
+/// matched to what Neoplex is showing.
 /// </summary>
 /// <remarks>
 /// A bridge into a host is needed only while a server Neoplex shows runs on

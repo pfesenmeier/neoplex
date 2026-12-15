@@ -11,7 +11,7 @@ using Windows.Graphics;
 namespace Neoplex.App;
 
 /// <summary>
-/// One window over Mica, showing one of its servers (docs/windows.md, WQ22),
+/// One window over Mica, showing one of its servers,
 /// each an <see cref="EditorView"/> on its own nvim session. The title bar
 /// holds the menu button, which lists the servers and starts or connects to
 /// one; the shown server's name, which opens its menu; and its buffers as tabs.
@@ -208,7 +208,7 @@ public sealed partial class MainWindow : Window
     /// <summary>
     /// The window follows the shown server: its name in the title, the
     /// surface and selected buffer tab in nvim's background, and light or
-    /// dark chrome from how light that background is (docs/windows.md, Theme).
+    /// dark chrome from how light that background is.
     /// </summary>
     private void ApplyLook(EditorView view)
     {
@@ -350,7 +350,7 @@ public sealed partial class MainWindow : Window
 
     /// <summary>
     /// The picker's rows, grouped by where each server lives: Windows, each
-    /// WSL distro, then Remote (docs/design/hosts.md). In each group: the
+    /// WSL distro, then Remote. In each group: the
     /// window's servers there, to show one; New nvim; recent folders to start
     /// again; then running servers to connect to, which come in once found.
     /// Create… sits above the groups. A server already connected is shown

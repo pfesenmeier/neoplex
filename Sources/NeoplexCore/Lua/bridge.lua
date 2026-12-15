@@ -1,5 +1,5 @@
 -- Bridge: Unix sockets in a WSL distro that lead to nvim servers on Windows,
--- so nvim in the distro can :connect to them (docs/design/hosts.md, Bridges).
+-- so nvim in the distro can :connect to them.
 -- Windows Neoplex only; the Mac app doesn't send it.
 --
 -- Run by the distro's own nvim, nothing to install:

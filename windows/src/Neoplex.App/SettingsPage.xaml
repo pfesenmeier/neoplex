@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
     Settings: a full page over the editors, laid out like Notepad's, with
-    setting cards and a back arrow (docs/windows.md, Settings). The Neovim
-    rows say what a new server runs (docs/design/hosts.md, Settings).
+    setting cards and a back arrow. The Neovim
+    rows say what a new server runs.
 -->
 <UserControl
     x:Class="Neoplex.App.SettingsPage"

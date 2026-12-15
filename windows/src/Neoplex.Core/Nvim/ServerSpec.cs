@@ -5,7 +5,7 @@ namespace Neoplex.Core.Nvim;
 
 /// <summary>
 /// Where to start a server: which host, which folder, and optionally which
-/// nvim (docs/design/hosts.md, NvimClient and the session).
+/// nvim.
 /// </summary>
 /// <param name="Host">Windows, or a WSL distro.</param>
 /// <param name="Folder">

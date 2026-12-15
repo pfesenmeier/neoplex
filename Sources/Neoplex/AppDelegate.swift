@@ -235,7 +235,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         return true
     }
 
-    /// Only the shortcuts the app keeps (open-questions.md #5); every other
+    /// Only the shortcuts the app keeps; every other
     /// Cmd chord goes to nvim. M13a builds the real menu.
     private func makeMainMenu() -> NSMenu {
         let metaMenu = NSMenu()

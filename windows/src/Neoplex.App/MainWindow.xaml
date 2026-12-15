@@ -6,7 +6,7 @@
     xmlns:local="using:Neoplex.App"
     Title="Neoplex">
 
-    <!-- Mica behind the chrome, as in Notepad (docs/windows.md, Look and feel). -->
+    <!-- Mica behind the chrome, as in Notepad. -->
     <Window.SystemBackdrop>
         <MicaBackdrop />
     </Window.SystemBackdrop>

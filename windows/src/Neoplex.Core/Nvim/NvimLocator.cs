@@ -2,7 +2,7 @@ namespace Neoplex.Core.Nvim;
 
 /// <summary>
 /// Finds nvim.exe: --nvim and NEOPLEX_NVIM first, then PATH, then the usual
-/// winget, Scoop and Chocolatey locations (docs/windows.md, W2).
+/// winget, Scoop and Chocolatey locations.
 /// </summary>
 public static class NvimLocator
 {

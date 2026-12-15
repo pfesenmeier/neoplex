@@ -6,7 +6,7 @@ using Neoplex.Core.MsgPack;
 namespace Neoplex.Core.Nvim;
 
 /// <summary>
-/// nvim in a WSL distro (docs/design/hosts.md). Started through wsl.exe with
+/// nvim in a WSL distro. Started through wsl.exe with
 /// the login shell's environment, so nvim installed in <c>~/.local/bin</c>, by
 /// mise and so on is found. Servers are reached through the Lua relay, run by
 /// the distro's own nvim over wsl.exe's stdio. Nothing is installed in the distro.

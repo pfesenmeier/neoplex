@@ -11,7 +11,7 @@ import Glibc
 ///
 /// This is the platform-independent half of a window's Session: transport,
 /// rpc, startup handshake and event batching. Events are delivered in order
-/// on a serial queue (the "model queue" in docs/architecture.md).
+/// on a serial queue (the model queue).
 /// `NvimSession` replaces one client with the next on `:restart` and `:connect`.
 public final class NvimClient: @unchecked Sendable {
     public struct Options: Sendable {

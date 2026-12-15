@@ -15,8 +15,7 @@ namespace Neoplex.App;
 /// <summary>
 /// One server tab: start or attach to one nvim session, draw each flushed
 /// snapshot, pass keys, mouse and focus back, and follow nvim to a new
-/// server on :restart and :connect (W4b). The window holds one per tab
-/// (docs/windows.md, WQ22).
+/// server on :restart and :connect (W4b). The window holds one per tab.
 /// </summary>
 public sealed partial class EditorView : UserControl, IDisposable
 {
@@ -793,7 +792,7 @@ public sealed partial class EditorView : UserControl, IDisposable
 
     /// <summary>
     /// Keeps the input box on nvim's cursor, so the IME's composition and
-    /// candidate window appear there (docs/windows.md, IME).
+    /// candidate window appear there.
     /// </summary>
     private void PlaceInput(UiModel snapshot)
     {

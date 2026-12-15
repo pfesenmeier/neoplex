@@ -8,7 +8,7 @@ namespace Neoplex.App;
 
 /// <summary>
 /// The settings page. Each choice is saved as soon as it's made, and the
-/// next new server uses it: no restart (docs/design/hosts.md, Settings).
+/// next new server uses it: no restart.
 /// </summary>
 public sealed partial class SettingsPage : UserControl
 {

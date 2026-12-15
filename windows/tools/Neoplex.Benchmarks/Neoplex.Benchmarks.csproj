@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- Benchmarks for the redraw path (docs/windows-perf-plan.md, step 0). -->
+  <!-- Benchmarks for the redraw path. -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net11.0</TargetFramework>

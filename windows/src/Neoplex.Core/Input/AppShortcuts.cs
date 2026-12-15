@@ -20,7 +20,7 @@ public enum AppCommand
 }
 
 /// <summary>
-/// The chords the app keeps for itself (docs/windows.md, WQ5). With no Cmd
+/// The chords the app keeps for itself. With no Cmd
 /// key, every Ctrl and Alt chord belongs to nvim, apart from a short set of
 /// Ctrl+Shift chords, Alt+F4 and anything with the Windows key.
 /// </summary>

@@ -5,7 +5,7 @@ import NeoplexRender
 ///
 ///     Neoplex [--server <addr>] [--record <file>] [--compare] [--log-events] [--nvim <path>] [--allow-old-nvim] [--renderer metal|coretext] [files...]
 struct AppArguments {
-    /// Write every byte to and from nvim to this file (see docs/testing.md).
+    /// Write every byte to and from nvim to this file, for neoplex-replay.
     var recordURL: URL?
     /// Print the command that attaches nvim's TUI to the same session.
     var compare = false

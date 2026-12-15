@@ -46,7 +46,7 @@ internal static partial class Win32
 
         var layout = GetKeyboardLayout(0);
         // AltGr arrives as LeftCtrl + RightAlt. It is AltGr only if that
-        // combination types something on this layout (docs/windows.md, Keyboard).
+        // combination types something on this layout.
         if (IsDown(VK_RMENU) && IsDown(VK_LCONTROL))
         {
             var altGrText = Translate(vk, scanCode, layout, shift: mods.HasFlag(KeyModifiers.Shift), altGr: true);

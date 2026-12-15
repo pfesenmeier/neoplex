@@ -9,7 +9,7 @@ namespace Neoplex.Core.Nvim;
 
 public readonly record struct NvimVersion(int Major, int Minor, int Patch, bool Prerelease) : IComparable<NvimVersion>
 {
-    /// <summary>The oldest nvim Neoplex attaches to (open-questions.md #1).</summary>
+    /// <summary>The oldest nvim Neoplex attaches to.</summary>
     public static readonly NvimVersion Minimum = new(0, 13, 0, true);
 
     /// <summary>Reads <c>version</c> from the result of nvim_get_api_info.</summary>
@@ -66,8 +66,8 @@ public abstract record Disconnect
 /// <c>:restart</c> and <c>:connect</c>.
 /// </summary>
 /// <remarks>
-/// Events arrive in order on the rpc reader thread, which is the "model
-/// thread" of docs/architecture.md: apply a batch to the model there and
+/// Events arrive in order on the rpc reader thread, which is the model
+/// thread: apply a batch to the model there and
 /// hand the renderer a snapshot. <see cref="Closed"/> comes last, from
 /// another thread, once the reader has stopped.
 /// </remarks>
@@ -97,7 +97,7 @@ public sealed class NvimClient : IDisposable
         public RecordingWriter? Recorder { get; init; }
         /// <summary>
         /// Directories put in front of nvim's PATH. The app passes its bundled ConPTY here,
-        /// so :terminal uses it without touching the nvim install (docs/windows.md, ConPTY).
+        /// so :terminal uses it without touching the nvim install.
         /// </summary>
         public IReadOnlyList<string> PathPrefix { get; init; } = [];
         /// <summary>

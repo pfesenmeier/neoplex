@@ -1,3 +1,4 @@
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
@@ -6,7 +7,7 @@ using Neoplex.Core.Nvim;
 namespace Neoplex.App;
 
 /// <summary>
-/// Right-click on a server in the sidebar (docs/design/server-identity-and-restore.md,
+/// The shown server's name in the title bar (docs/design/server-identity-and-restore.md,
 /// part 4): New worktree or workspace, the existing ones, a new server in the
 /// same folder, the folder's path, and Detach or Quit.
 /// </summary>
@@ -18,14 +19,7 @@ public sealed partial class MainWindow
     private bool _tabMenuOpen;
     private bool _worktreeOpen;
 
-    private void OnTabContextRequested(EditorView view, ListViewItem item, ContextRequestedEventArgs e)
-    {
-        e.Handled = true;
-        var position = e.TryGetPosition(item, out var p) ? p : (Windows.Foundation.Point?)null;
-        ShowTabMenu(view, item, position);
-    }
-
-    private async void ShowTabMenu(EditorView view, ListViewItem item, Windows.Foundation.Point? position)
+    private async void ShowTabMenu(EditorView view, FrameworkElement anchor, Windows.Foundation.Point? position)
     {
         if (_tabMenuOpen || _worktreeOpen) return;
         _tabMenuOpen = true;
@@ -74,8 +68,8 @@ public sealed partial class MainWindow
             }
 
             menu.Closed += (_, _) => { if (!_worktreeOpen) Selected?.FocusInput(); };
-            if (position is { } at) menu.ShowAt(item, new FlyoutShowOptions { Position = at });
-            else menu.ShowAt(item);
+            if (position is { } at) menu.ShowAt(anchor, new FlyoutShowOptions { Position = at });
+            else menu.ShowAt(anchor);
         }
         catch (Exception e)
         {
@@ -89,7 +83,7 @@ public sealed partial class MainWindow
 
     /// <summary>
     /// Worktrees ▸ or Workspaces ▸: each one, checked when a server is
-    /// working in it. Picking one selects its row, connects to its server,
+    /// working in it. Picking one shows its server, connects to its server,
     /// or starts a server there, at the same destination as this one.
     /// </summary>
     private async Task<MenuFlyoutItemBase> WorktreeListAsync(EditorView view, NvimClient client, ServerIdentity identity)

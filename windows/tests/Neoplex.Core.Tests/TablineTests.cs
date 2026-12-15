@@ -56,23 +56,22 @@ public class TablineTests
     [InlineData("[No Name]", "[No Name]")]
     [InlineData("dir/", "dir/")]
     public void ShortNameDropsTheFolder(string name, string expected) =>
-        Assert.Equal(expected, new Tabpage(Tab(1), name).ShortName);
-
-    [Theory]
-    // :tabmove N counts N before the move: left goes after tab `to`, right after tab `to + 1`.
-    [InlineData(2, 0, 0)]
-    [InlineData(2, 1, 1)]
-    [InlineData(0, 2, 3)]
-    [InlineData(0, 1, 2)]
-    public void MoveCountsTabsBeforeTheMove(int from, int to, int n) =>
-        Assert.Contains($"vim.cmd('{n}tabmove')", TablineCommands.Move(Tab(7), from, to));
+        Assert.Equal(expected, Tabline.ShortName(name));
 
     [Fact]
-    public void MovingInPlaceSendsNothing() => Assert.Null(TablineCommands.Move(Tab(7), 1, 1));
+    public void SameBuffersComparesItemByItem()
+    {
+        Tabline With(long current, params string[] names) =>
+            new(Tab(1), [], Buf(current), names.Select((n, i) => new TablineBuffer(Buf(i + 1), n)).ToList());
+        Assert.True(With(1, "a", "b").SameBuffers(With(1, "a", "b")));
+        Assert.False(With(1, "a", "b").SameBuffers(With(2, "a", "b")));
+        Assert.False(With(1, "a", "b").SameBuffers(With(1, "a", "c")));
+        Assert.True(Tabline.Empty.SameBuffers(new Tabline(default, [], null, [])));
+    }
 
-    /// <summary>With ext_tabline, nvim sends the tabpages, and the strip's commands open, move, select and close them.</summary>
+    /// <summary>With ext_tabline, nvim sends its listed buffers, and the buffer tabs' commands open, select and close them.</summary>
     [Fact]
-    public async Task TheStripsCommandsDriveNvimsTabpages()
+    public async Task TheBufferTabsCommandsDriveNvimsBuffers()
     {
         var nvim = NvimLocator.Find();
         Assert.SkipWhen(nvim is null, "no nvim on PATH");
@@ -107,36 +106,29 @@ public class TablineTests
             lock (model) return model.Tabline;
         }
 
-        var one = await Until(t => t.Tabs.Count == 1);
-        Assert.Single(one.Tabs);
+        static IEnumerable<string> Names(Tabline t) => (t.Buffers ?? []).Select(b => b.Name);
 
-        client.Input(TablineCommands.New());
+        client.Input("<Cmd>file a<CR>");
+        client.Input(BufferCommands.New());
         client.Input("<Cmd>file b<CR>");
-        client.Input(TablineCommands.New());
+        client.Input(BufferCommands.New());
         client.Input("<Cmd>file c<CR>");
-        var three = await Until(t => t.Tabs.Select(x => x.Name).SequenceEqual(["[No Name]", "b", "c"]));
-        Assert.Equal(["[No Name]", "b", "c"], three.Tabs.Select(x => x.Name));
-        Assert.Equal(2, three.CurrentIndex);
+        var three = await Until(t => Names(t).Select(Tabline.ShortName).SequenceEqual(["a", "b", "c"]));
+        Assert.Equal(["a", "b", "c"], Names(three).Select(Tabline.ShortName));
+        Assert.Equal(three.Buffers![2].Handle, three.CurrentBuffer);
         // nvim draws no tabline row of its own.
         string row0;
         lock (model) row0 = string.Concat(model.Grids[1].Rows[0].Select(c => c.Text));
-        Assert.DoesNotContain("[No Name]", row0);
+        Assert.DoesNotContain(" b ", row0);
 
-        // Drag c to the front; c stays current.
-        var c = three.Tabs[2].Handle;
-        client.Input(TablineCommands.Move(c, 2, 0)!);
-        var moved = await Until(t => t.Tabs[0].Handle == c);
-        Assert.Equal(["c", "[No Name]", "b"], moved.Tabs.Select(x => x.Name));
-        Assert.Equal(c, moved.Current);
-
-        // Select b, then close c from the background.
-        var b = moved.Tabs[2].Handle;
-        client.Input(TablineCommands.Select(b));
-        await Until(t => t.Current == b);
-        client.Input(TablineCommands.Close(c));
-        var closed = await Until(t => t.Tabs.Count == 2);
-        Assert.Equal(["[No Name]", "b"], closed.Tabs.Select(x => x.Name));
-        Assert.Equal(b, closed.Current);
+        // Show a, then close c from the background.
+        var a = three.Buffers[0].Handle;
+        client.Input(BufferCommands.Select(a));
+        await Until(t => t.CurrentBuffer == a);
+        client.Input(BufferCommands.Close(three.Buffers[2].Handle));
+        var closed = await Until(t => (t.Buffers ?? []).Count == 2);
+        Assert.Equal(["a", "b"], Names(closed).Select(Tabline.ShortName));
+        Assert.Equal(a, closed.CurrentBuffer);
 
         client.Terminate();
     }

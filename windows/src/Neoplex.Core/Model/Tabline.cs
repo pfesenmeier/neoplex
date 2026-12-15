@@ -5,21 +5,16 @@ namespace Neoplex.Core.Model;
 /// <summary>One tabpage from <c>tabline_update</c>: its handle and the name of the buffer in its current window.</summary>
 public sealed record Tabpage(NvimHandle Handle, string Name)
 {
-    /// <summary>The file name without its folder, as the tab shows it.</summary>
-    public string ShortName
-    {
-        get
-        {
-            var name = Name.TrimEnd('/', '\\');
-            int slash = name.LastIndexOfAny(['/', '\\']);
-            // term://… and other URLs keep their whole name past the last slash too.
-            return slash >= 0 && slash < name.Length - 1 ? name[(slash + 1)..] : Name;
-        }
-    }
+    /// <summary>The file name without its folder.</summary>
+    public string ShortName => Tabline.ShortName(Name);
 }
 
 /// <summary>One buffer from <c>tabline_update</c>.</summary>
-public sealed record TablineBuffer(NvimHandle Handle, string Name);
+public sealed record TablineBuffer(NvimHandle Handle, string Name)
+{
+    /// <summary>The file name without its folder, as the buffer's tab shows it.</summary>
+    public string ShortName => Tabline.ShortName(Name);
+}
 
 /// <summary>
 /// What nvim's tabline would show, sent with <c>ext_tabline</c>: the
@@ -46,41 +41,36 @@ public sealed record Tabline(
         }
     }
 
-    /// <summary>Same tabs, names and current tab. Records compare lists by reference, so this compares them item by item.</summary>
-    public bool SameTabs(Tabline other) => Current == other.Current && Tabs.SequenceEqual(other.Tabs);
+    /// <summary>Same buffers, names and current buffer. Records compare lists by reference, so this compares them item by item.</summary>
+    public bool SameBuffers(Tabline other) =>
+        CurrentBuffer == other.CurrentBuffer && (Buffers ?? []).SequenceEqual(other.Buffers ?? []);
+
+    /// <summary>A name without its folder. URLs such as term://… keep everything past the last slash too.</summary>
+    public static string ShortName(string name)
+    {
+        var trimmed = name.TrimEnd('/', '\\');
+        int slash = trimmed.LastIndexOfAny(['/', '\\']);
+        return slash >= 0 && slash < trimmed.Length - 1 ? trimmed[(slash + 1)..] : name;
+    }
 }
 
 /// <summary>
-/// The commands the tab strip sends. Each is typed as a &lt;Cmd&gt; mapping,
+/// The commands the buffer tabs send. Each is typed as a &lt;Cmd&gt; mapping,
 /// so it works in any mode and an error shows in nvim like a typed command's.
-/// Tabs are named by handle, not number, so a tab opened or closed in the
-/// meantime can't make one act on the wrong tab.
+/// Buffers are named by number, so one opened or closed in the meantime
+/// can't make a tab act on the wrong buffer.
 /// </summary>
-public static class TablineCommands
+public static class BufferCommands
 {
-    /// <summary>Makes the tab current.</summary>
-    public static string Select(NvimHandle tab) =>
-        $"<Cmd>lua vim.api.nvim_set_current_tabpage({tab.Id})<CR>";
-
-    /// <summary>:tabclose on the tab, which may be a background one.</summary>
-    public static string Close(NvimHandle tab) =>
-        $"<Cmd>execute nvim_tabpage_get_number({tab.Id}) .. 'tabclose'<CR>";
-
-    /// <summary>:tabnew, after the current tab.</summary>
-    public static string New() => "<Cmd>tabnew<CR>";
+    /// <summary>Shows the buffer in the current window.</summary>
+    public static string Select(NvimHandle buffer) => $"<Cmd>buffer {buffer.Id}<CR>";
 
     /// <summary>
-    /// Moves the tab at <paramref name="from"/> to <paramref name="to"/>
-    /// (both counted from 0) and keeps the current tab current.
-    /// <c>:tabmove N</c> counts N before the move, so a move to the right goes
-    /// after tab <c>to + 1</c>.
+    /// :bdelete on the buffer; nvim refuses one with unsaved changes and says so.
+    /// Deleting a buffer that isn't shown doesn't redraw the tabline, so this asks for it.
     /// </summary>
-    public static string? Move(NvimHandle tab, int from, int to)
-    {
-        if (from == to) return null;
-        int n = to < from ? to : to + 1;
-        return "<Cmd>lua local c = vim.api.nvim_get_current_tabpage() "
-            + $"vim.api.nvim_set_current_tabpage({tab.Id}) vim.cmd('{n}tabmove') "
-            + "vim.api.nvim_set_current_tabpage(c)<CR>";
-    }
+    public static string Close(NvimHandle buffer) => $"<Cmd>bdelete {buffer.Id} | redrawtabline<CR>";
+
+    /// <summary>:enew, an empty buffer in the current window.</summary>
+    public static string New() => "<Cmd>enew<CR>";
 }

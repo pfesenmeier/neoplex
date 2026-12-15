@@ -450,28 +450,20 @@ public sealed partial class EditorView : UserControl, IDisposable
         Canvas.Invalidate();
         if (old is null || old.Title != snapshot.Title || old.DefaultColors.Background != snapshot.DefaultColors.Background)
             Changed?.Invoke(this);
-        if (old is null || !old.Tabline.SameTabs(snapshot.Tabline) || old.ShowTabline != snapshot.ShowTabline)
+        if (old is null || !old.Tabline.SameBuffers(snapshot.Tabline))
             TablineChanged?.Invoke(this);
     }
 
-    // MARK: Tabpages (ext_tabline). Each action goes through nvim, so the strip only ever shows nvim's state.
+    // MARK: Buffers (ext_tabline). Each action goes through nvim, so the tabs only ever show nvim's state.
 
-    /// <summary>nvim's tabpages, as last flushed.</summary>
+    /// <summary>nvim's tabline: its listed buffers and the current one, as last flushed.</summary>
     public Tabline Tabline => _snapshot?.Tabline ?? Tabline.Empty;
 
-    /// <summary>nvim's 'showtabline', which decides when the strip shows.</summary>
-    public int ShowTabline => _snapshot?.ShowTabline ?? 1;
+    public void SelectBuffer(NvimHandle buffer) => Client?.Input(BufferCommands.Select(buffer));
 
-    public void SelectTabpage(NvimHandle tab) => Client?.Input(TablineCommands.Select(tab));
+    public void CloseBuffer(NvimHandle buffer) => Client?.Input(BufferCommands.Close(buffer));
 
-    public void CloseTabpage(NvimHandle tab) => Client?.Input(TablineCommands.Close(tab));
-
-    public void NewTabpage() => Client?.Input(TablineCommands.New());
-
-    public void MoveTabpage(NvimHandle tab, int from, int to)
-    {
-        if (TablineCommands.Move(tab, from, to) is { } command) Client?.Input(command);
-    }
+    public void NewBuffer() => Client?.Input(BufferCommands.New());
 
     /// <summary>
     /// True from a move until the new server's config has run. A new server

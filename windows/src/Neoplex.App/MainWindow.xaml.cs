@@ -10,18 +10,18 @@ using Windows.Graphics;
 namespace Neoplex.App;
 
 /// <summary>
-/// One window: a sidebar of servers on the left (docs/design/sidebar.md),
-/// each an <see cref="EditorView"/> on its own nvim session, over Mica. + in
-/// the title bar opens a menu to start a server or connect to one; a row's X
-/// detaches.
+/// One window over Mica, showing one of its servers (docs/windows.md, WQ22),
+/// each an <see cref="EditorView"/> on its own nvim session. The title bar
+/// holds the menu button, which lists the servers and starts or connects to
+/// one; the shown server's name, which opens its menu; and its buffers as tabs.
 /// </summary>
 public sealed partial class MainWindow : Window
 {
     private readonly AppArguments _args;
     private readonly Clipboard _clipboard;
     /// <summary>
-    /// The selected server's background, for the editing surface. It is the
-    /// tab strip's selected-tab brush, so the current tabpage joins the surface.
+    /// The shown server's background, for the editing surface. It is also the
+    /// selected buffer tab's brush, so the current buffer joins the surface.
     /// </summary>
     private readonly SolidColorBrush _surfaceBrush;
     /// <summary>The window is the foreground window.</summary>
@@ -29,17 +29,10 @@ public sealed partial class MainWindow : Window
     /// <summary>Set when the window should close without asking any server again.</summary>
     private bool _closeAnyway;
 
-    /// <summary>The window's servers, in the order they were opened. The sidebar groups them by repo.</summary>
-    private readonly List<EditorView> _views = [];
-    private EditorView? _selected;
-    /// <summary>Each server's row in the sidebar.</summary>
-    private readonly Dictionary<EditorView, ListViewItem> _rows = [];
-    /// <summary>Group header rows, by their text, reused between rebuilds.</summary>
-    private readonly Dictionary<string, ListViewItem> _headers = [];
-    /// <summary>Set while the window changes the list itself, so its selection events are ignored.</summary>
-    private bool _syncing;
-    private bool _sidebarOpen = true;
     private bool _chromeHidden;
+
+    /// <summary>The shown server's name, the host first when it isn't local.</summary>
+    private readonly TabHeader _serverHeader = new();
 
     public MainWindow(AppArguments args)
     {
@@ -57,31 +50,23 @@ public sealed partial class MainWindow : Window
         AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
         AppWindow.TitleBar.ButtonBackgroundColor = Colors.Transparent;
         AppWindow.TitleBar.ButtonInactiveBackgroundColor = Colors.Transparent;
-        TitleArea.SizeChanged += (_, _) => FitCaptionInset();
+        Buffers.SizeChanged += (_, _) => FitCaptionInset();
 
-        _surfaceBrush = (SolidColorBrush)Tabpages.Resources["TabViewItemHeaderBackgroundSelected"];
+        _surfaceBrush = (SolidColorBrush)Root.Resources["SurfaceBrush"];
         Surface.Background = _surfaceBrush;
-        SetUpTabpages();
+        // The current buffer's tab takes nvim's background, so it joins the surface below.
+        Buffers.Resources["TabViewItemHeaderBackgroundSelected"] = _surfaceBrush;
+        ServerButton.Content = _serverHeader;
+        SetUpBuffers();
 
-        AddButton.Click += (_, _) => ShowNewTabMenu();
-        SidebarButton.Click += (_, _) => ToggleSidebar();
-        Servers.SelectionChanged += (_, _) => OnListSelectionChanged();
-        // A click or Enter on a row hands the keyboard back to nvim; arrow keys stay in the list.
-        Servers.ItemClick += (_, e) =>
-        {
-            var view = e.ClickedItem switch
-            {
-                ListViewItem { Tag: EditorView v } => v,
-                SidebarRow row => row.View,
-                _ => null,
-            };
-            if (view is not null) DispatcherQueue.TryEnqueue(() => view.FocusInput());
-        };
+        MenuButton.Click += (_, _) => TogglePicker();
+        SetUpPicker();
+        ServerButton.Click += (_, _) => { if (Selected is { } view) ShowTabMenu(view, ServerButton, null); };
 
         Activated += (_, e) =>
         {
             _active = e.WindowActivationState != WindowActivationState.Deactivated;
-            _selected?.SetActive(_active);
+            Selected?.SetActive(_active);
         };
         AppWindow.Closing += (_, e) =>
         {
@@ -104,12 +89,16 @@ public sealed partial class MainWindow : Window
 
     // MARK: Servers
 
+    /// <summary>Every server the window is connected to, in the order the menu lists them.</summary>
+    private readonly List<EditorView> _views = [];
+
     private IEnumerable<EditorView> Views => _views;
 
-    private EditorView? Selected => _selected;
+    /// <summary>The server shown in the window.</summary>
+    private EditorView? Selected { get; set; }
 
-    /// <summary>Starts or attaches to a server: selected and last (or at <paramref name="at"/>), unless placed in the background.</summary>
-    /// <param name="background">Where to put a server that isn't selected, and the grid size to start it at.</param>
+    /// <summary>Starts or attaches to a server and shows it: last, or at <paramref name="at"/>, unless placed in the background.</summary>
+    /// <param name="background">Where to put a server that isn't shown, and the grid size to start it at.</param>
     private void AddTab(AppArguments args, (int Index, (int Cols, int Rows) Size)? background = null, int? at = null)
     {
         var view = new EditorView(args, _clipboard) { Visibility = Visibility.Collapsed, InitialSize = background?.Size };
@@ -119,14 +108,6 @@ public sealed partial class MainWindow : Window
         view.MovedAway += OnMovedAway;
         view.CommandRequested += (_, command) => Run(command);
         Editors.Children.Add(view);
-
-        var row = new SidebarRow(view, CloseTab);
-        var item = new ListViewItem { Tag = view, Content = row, HorizontalContentAlignment = HorizontalAlignment.Stretch };
-        item.ContextRequested += (_, e) => OnTabContextRequested(view, item, e);
-        item.PointerEntered += (_, _) => row.SetHovered(true);
-        item.PointerExited += (_, _) => row.SetHovered(false);
-        _rows[view] = item;
-
         if (background is { } placed)
         {
             _views.Insert(Math.Clamp(placed.Index, 0, _views.Count), view);
@@ -142,59 +123,28 @@ public sealed partial class MainWindow : Window
     /// <summary>Shows <paramref name="view"/>'s server and gives it the keyboard.</summary>
     private void Select(EditorView view)
     {
-        _selected = view;
-        ShowSelected();
+        if (!_views.Contains(view)) return;
+        Selected = view;
+        foreach (var v in _views)
+        {
+            bool isSelected = v == view;
+            v.Visibility = isSelected ? Visibility.Visible : Visibility.Collapsed;
+            v.SetActive(isSelected && _active);
+        }
+        RefreshLabels();
+        ApplyLook(view);
+        ShowBuffers(view);
         view.FocusInput();
     }
 
-    /// <summary>The sidebar's selection moved, by click or arrow key: show that server.</summary>
-    private void OnListSelectionChanged()
-    {
-        if (_syncing) return;
-        if (Servers.SelectedItem is ListViewItem { Tag: EditorView view } && view != _selected)
-        {
-            _selected = view;
-            ShowSelected();
-        }
-        else if (Servers.SelectedItem is null && _selected is not null)
-        {
-            // Keep a row selected while the window has a server.
-            SyncSelection();
-        }
-    }
-
-    private void ShowSelected()
-    {
-        if (_selected is not { } selected) return;
-        foreach (var view in _views)
-        {
-            bool isSelected = view == selected;
-            view.Visibility = isSelected ? Visibility.Visible : Visibility.Collapsed;
-            view.SetActive(isSelected && _active);
-        }
-        SyncSelection();
-        ApplyLook(selected);
-        ShowTabpages(selected);
-    }
-
-    private void SyncSelection()
-    {
-        foreach (var (view, item) in _rows) ((SidebarRow)item.Content).SetSelected(view == _selected);
-        if (_selected is null || !_rows.TryGetValue(_selected, out var row) || ReferenceEquals(Servers.SelectedItem, row)) return;
-        _syncing = true;
-        try { Servers.SelectedItem = row; }
-        finally { _syncing = false; }
-    }
-
-    /// <summary>What each server is called in the title and dialogs, with any ref or pid added to tell two apart.</summary>
+    /// <summary>What each server is called in the title, the menu and dialogs, with any ref or pid added to tell two apart.</summary>
     private readonly Dictionary<EditorView, string> _labels = [];
 
     private string LabelOf(EditorView view) => _labels.TryGetValue(view, out var label) ? label : view.Label;
 
     /// <summary>
     /// Relabels every server: <c>repo · worktree</c>, the host first when it
-    /// isn't local, and a ref or pid when two would read the same. Then
-    /// rebuilds the sidebar's groups.
+    /// isn't local, and a ref or pid when two would read the same.
     /// </summary>
     private void RefreshLabels()
     {
@@ -207,98 +157,40 @@ public sealed partial class MainWindow : Window
         for (int i = 0; i < _views.Count; i++)
         {
             var view = _views[i];
-            _labels[view] = TabLabels.Label(view.IsStarting ? null : view.RemoteHost, names[i]);
-            if (_rows.TryGetValue(view, out var item)) ToolTipService.SetToolTip(item, view.ToolTip);
-        }
-        RebuildSidebar();
-    }
-
-    /// <summary>
-    /// Puts the rows in their groups (<see cref="SidebarGroups"/>), each group
-    /// under a header. The list is only rebuilt when its order changes, so the
-    /// selection and scroll position survive a relabel.
-    /// </summary>
-    private void RebuildSidebar()
-    {
-        var groups = SidebarGroups.Build(_views
-            .Select(v => v.IsStarting
-                ? new SidebarGroups.Server(null, v.Label)
-                : new SidebarGroups.Server(v.RemoteHost, v.ServerName, v.Identity, v.Pid))
-            .ToList());
-        var wanted = new List<ListViewItem>();
-        foreach (var group in groups)
-        {
-            wanted.Add(HeaderRow(group.Header, first: wanted.Count == 0));
-            foreach (var row in group.Rows)
+            string? host = view.IsStarting ? null : view.RemoteHost;
+            _labels[view] = TabLabels.Label(host, names[i]);
+            if (view == Selected)
             {
-                var item = _rows[_views[row.Index]];
-                ((SidebarRow)item.Content).Set(row.Name, row.Ref);
-                wanted.Add(item);
+                _serverHeader.Set(host, names[i]);
+                ToolTipService.SetToolTip(ServerButton, view.ToolTip);
             }
         }
-        if (Servers.Items.Cast<object>().SequenceEqual(wanted)) return;
-        _syncing = true;
-        try
-        {
-            Servers.Items.Clear();
-            foreach (var item in wanted) Servers.Items.Add(item);
-        }
-        finally
-        {
-            _syncing = false;
-        }
-        SyncSelection();
-    }
-
-    /// <summary>A group's header: a disabled row, so it can't be selected or focused.</summary>
-    private ListViewItem HeaderRow(string text, bool first)
-    {
-        if (!_headers.TryGetValue(text, out var header))
-        {
-            var label = new TextBlock
-            {
-                Text = text,
-                Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
-                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                VerticalAlignment = VerticalAlignment.Bottom,
-            };
-            label.SetValue(TextBlock.ForegroundProperty, Application.Current.Resources["TextFillColorSecondaryBrush"]);
-            header = new ListViewItem { Content = label, IsEnabled = false, IsTabStop = false, MinHeight = 28 };
-            _headers[text] = header;
-        }
-        header.Padding = new Thickness(header.Padding.Left, first ? 0 : 12, header.Padding.Right, 2);
-        return header;
     }
 
     private static bool SameServer(string? a, string? b) =>
         a is not null && b is not null && string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
-    /// :connect moved a row from server A to server B. Each row is a server,
-    /// so A gets a row of its own again. If B already had a row, the moved
-    /// row takes its place and the old one goes; otherwise A goes right
-    /// after the moved row.
+    /// :connect moved a view from server A to server B. A stays connected,
+    /// listed where the moved view was. If B was already connected, the moved
+    /// view takes its place and the old one goes; otherwise the moved view
+    /// sits after A.
     /// </summary>
     private void OnMovedAway(EditorView view, string oldAddress, bool owned)
     {
         int index = _views.IndexOf(view);
         if (index < 0) return;
-        foreach (var duplicate in Views.Where(v => v != view && SameServer(v.Address, view.Address)).ToList())
+        foreach (var duplicate in _views.Where(v => v != view && SameServer(v.Address, view.Address)).ToList())
         {
             if (duplicate.OwnsServer) view.TakeOwnership();
-            if (_views.Contains(duplicate))
-            {
-                // Put the moved server in the duplicate's slot; the duplicate's view goes once it has detached.
-                _views.Remove(view);
-                _views[_views.IndexOf(duplicate)] = view;
-                RefreshLabels();
-                Select(view);
-            }
+            // Put the moved view in the duplicate's slot; the duplicate's view goes once it has detached.
+            _views.Remove(view);
+            _views[_views.IndexOf(duplicate)] = view;
+            Select(view);
             duplicate.Detach();
         }
-        if (Views.Any(v => v != view && SameServer(v.Address, oldAddress))) return;
-        Log.Write($"reopening {oldAddress} in its own row");
+        if (_views.Any(v => v != view && SameServer(v.Address, oldAddress))) return;
+        Log.Write($"reopening {oldAddress} in the background");
         AddTab(_args with { Server = oldAddress, Container = null, Files = [], OwnsServer = owned, QuietIfGone = true },
             (Math.Min(index, _views.Count), view.CurrentGridSize));
     }
@@ -307,19 +199,18 @@ public sealed partial class MainWindow : Window
     {
         // A new name can make another server's label unique, or the same as this one.
         RefreshLabels();
-        if (_selected is { } selected) ApplyLook(selected);
+        if (Selected is { } selected) ApplyLook(selected);
     }
 
     /// <summary>
-    /// The window follows the selected server: its title, the surface in
-    /// nvim's background, and light or dark chrome from how light that
-    /// background is (docs/windows.md, Theme).
+    /// The window follows the shown server: its name in the title, the
+    /// surface and selected buffer tab in nvim's background, and light or
+    /// dark chrome from how light that background is (docs/windows.md, Theme).
     /// </summary>
     private void ApplyLook(EditorView view)
     {
-        // nvim's titlestring when the user has set 'title'.
-        Title = view.Title.Length > 0 ? view.Title : $"{LabelOf(view)} — Neoplex";
-        TitleText.Text = Title;
+        // nvim's titlestring, when the user has set 'title', follows the server's name.
+        Title = view.Title.Length > 0 ? $"{LabelOf(view)} · {view.Title}" : $"{LabelOf(view)} — Neoplex";
         if (view.BackgroundColor is not { } background) return;
         _surfaceBrush.Color = background;
         double luminance = (0.2126 * background.R + 0.7152 * background.G + 0.0722 * background.B) / 255;
@@ -338,67 +229,24 @@ public sealed partial class MainWindow : Window
     private void FitCaptionInset()
     {
         var scale = Root.XamlRoot?.RasterizationScale ?? 1.0;
-        DragRegion.Margin = new Thickness(0, 0, AppWindow.TitleBar.RightInset / scale, 0);
+        DragRegion.MinWidth = AppWindow.TitleBar.RightInset / scale + 48;
     }
 
+    /// <summary>A server has gone: show the next one, or close the window after the last.</summary>
     private void RemoveTab(EditorView view)
     {
         int index = _views.IndexOf(view);
         if (index >= 0) _views.RemoveAt(index);
-        _rows.Remove(view);
         Editors.Children.Remove(view);
         view.Dispose();
-        if (_selected == view)
-        {
-            _selected = null;
-            if (_views.Count > 0) Select(_views[Math.Clamp(index, 0, _views.Count - 1)]);
-        }
-        RefreshLabels();
         if (_views.Count == 0)
         {
             _closeAnyway = true;
             Close();
-        }
-    }
-
-    private bool _askingToClose;
-
-    /// <summary>
-    /// X on a row: detach from a server the window didn't start; for one it
-    /// started, ask whether to leave it running or quit it (WQ22).
-    /// </summary>
-    private async void CloseTab(EditorView view)
-    {
-        if (!view.IsLive || !view.OwnsServer)
-        {
-            view.Detach();
             return;
         }
-        if (_askingToClose) return;
-        _askingToClose = true;
-        try
-        {
-            var dialog = new ContentDialog
-            {
-                XamlRoot = Root.XamlRoot,
-                RequestedTheme = Root.RequestedTheme,
-                Title = $"Close {LabelOf(view)}?",
-                Content = "This window started this nvim. Detach leaves it running, to reconnect from + later. "
-                    + "Quit stops it, asking first about unsaved changes.",
-                PrimaryButtonText = "Detach",
-                SecondaryButtonText = "Quit",
-                CloseButtonText = "Cancel",
-                DefaultButton = ContentDialogButton.Primary,
-            };
-            var answer = await dialog.ShowAsync();
-            if (answer == ContentDialogResult.Primary) view.Detach();
-            else if (answer == ContentDialogResult.Secondary) view.Quit();
-            else _selected?.FocusInput();
-        }
-        finally
-        {
-            _askingToClose = false;
-        }
+        RefreshLabels();
+        if (Selected == view) Select(_views[Math.Min(Math.Max(index, 0), _views.Count - 1)]);
     }
 
     /// <summary>
@@ -418,74 +266,101 @@ public sealed partial class MainWindow : Window
         if (Views.FirstOrDefault(v => v.IsLive && v.OwnsServer) is { } asking) Select(asking);
     }
 
-    // MARK: The + menu
+    // MARK: The server picker
 
-    private bool _newTabMenuOpen;
     /// <summary>The Create… dialog is open.</summary>
     private bool _createOpen;
+    /// <summary>Counts opens of the picker, so a slow server listing from an earlier open is dropped.</summary>
+    private int _pickerOpens;
+
+    private void SetUpPicker()
+    {
+        Picker.CloseRequested += () => PickerPane.IsPaneOpen = false;
+        PickerPane.PaneOpened += (_, _) => Picker.FocusQuery();
+        // Back to nvim, unless a row opened the Create… dialog.
+        PickerPane.PaneClosed += (_, _) => { if (!_createOpen) Selected?.FocusInput(); };
+    }
+
+    /// <summary>The menu button and Ctrl+Shift+O: opens the picker, or closes it when it's open.</summary>
+    private void TogglePicker()
+    {
+        if (PickerPane.IsPaneOpen)
+        {
+            PickerPane.IsPaneOpen = false;
+            return;
+        }
+        if (_createOpen) return;
+        ShowPicker();
+    }
 
     /// <summary>
-    /// +: a menu to start nvim here or in the container, open the Create…
-    /// form, start a recent server again, or connect to a running server, in a
-    /// new tab. A server already open in a tab is selected instead of opened twice.
+    /// The picker's rows: the window's servers, to show one; start nvim here
+    /// or in the container; the Create… form; recent servers to start again;
+    /// then running servers to connect to, which come in once they're found.
+    /// A server already connected is shown instead of connected twice.
     /// </summary>
-    private async void ShowNewTabMenu()
+    private async void ShowPicker()
     {
-        if (_newTabMenuOpen || _createOpen) return;
-        _newTabMenuOpen = true;
+        int open = ++_pickerOpens;
+        var recent = RecentServers.Load();
+        var fixedRows = PickerRows(recent);
+        Picker.Reset(fixedRows, "Finding running servers…");
+        PickerPane.IsPaneOpen = true;
+        // Already open from before (PaneOpened doesn't fire again): take the keyboard anyway.
+        Picker.FocusQuery();
+
+        List<KnownServer> servers;
         try
         {
-            var recent = RecentServers.Load();
-            var menu = new MenuFlyout();
-            menu.Items.Add(NewItem("New nvim", "\uE756", _args with { Server = null, Container = null, Folder = null, Files = [] })); // CommandPrompt
-            if (Wslc.Executable is not null)
-            {
-                var container = _args.Container ?? Wslc.DefaultContainer;
-                menu.Items.Add(NewItem($"New nvim in {container}", "\uE7F4", _args with { Server = null, Container = container, Folder = null, Files = [] })); // TVMonitor
-            }
-            var create = new MenuFlyoutItem { Text = "Create…", Icon = new FontIcon { Glyph = "\uE8F4" } }; // NewFolder
-            create.Click += (_, _) => ShowCreateForm(recent);
-            menu.Items.Add(create);
-
-            if (recent.Items.Count > 0)
-            {
-                var sub = new MenuFlyoutSubItem { Text = "Recent", Icon = new FontIcon { Glyph = "\uE81C" } }; // History
-                foreach (var spec in recent.Items.Take(10))
-                {
-                    var item = new MenuFlyoutItem
-                    {
-                        Text = FolderPath.Name(spec.Folder),
-                        KeyboardAcceleratorTextOverride = spec.Container ?? "Windows",
-                    };
-                    ToolTipService.SetToolTip(item, $"{spec.Folder}\n{spec.Container ?? "Windows"}");
-                    item.Click += (_, _) => StartServer(recent, spec);
-                    sub.Items.Add(item);
-                }
-                menu.Items.Add(sub);
-            }
-
-            menu.Items.Add(new MenuFlyoutSeparator());
-            menu.Items.Add(new MenuFlyoutItem { Text = "Connect", IsEnabled = false });
-            var servers = await ServerDiscovery.ListAsync(Selected?.CurrentClient);
-            ServerMenu.AddServers(menu.Items, servers, checkedAddress: null, Connect);
-            menu.Closed += (_, _) => { if (!_createOpen) Selected?.FocusInput(); };
-            ShowUnderAddButton(menu);
+            servers = await ServerDiscovery.ListAsync(Selected?.CurrentClient);
         }
         catch (Exception e)
         {
-            Log.Write("new tab menu failed: " + e.Message);
+            Log.Write("listing servers failed: " + e.Message);
+            if (open == _pickerOpens) Picker.SetItems(fixedRows, "Couldn't list running servers");
+            return;
         }
-        finally
-        {
-            _newTabMenuOpen = false;
-        }
+        if (open != _pickerOpens || !PickerPane.IsPaneOpen) return;
+        var running = RunningRows(servers).ToList();
+        Picker.SetItems([.. fixedRows, .. running], running.Count == 0 ? "No other running servers" : "");
     }
 
-    private MenuFlyoutItem NewItem(string text, string glyph, AppArguments args)
+    private List<PickerItem> PickerRows(RecentServers recent)
     {
-        var item = new MenuFlyoutItem { Text = text, Icon = new FontIcon { Glyph = glyph } };
-        item.Click += (_, _) => AddTab(args);
-        return item;
+        var rows = new List<PickerItem>();
+        foreach (var view in _views)
+            rows.Add(new PickerItem(LabelOf(view), view == Selected ? "shown" : "open", () => Select(view), view.ToolTip));
+        rows.Add(new PickerItem("New nvim", "Windows", () => AddTab(_args with { Server = null, Container = null, Folder = null, Files = [] })));
+        if (Wslc.Executable is not null)
+        {
+            var container = _args.Container ?? Wslc.DefaultContainer;
+            rows.Add(new PickerItem($"New nvim in {container}", "WSL", () => AddTab(_args with { Server = null, Container = container, Folder = null, Files = [] })));
+        }
+        rows.Add(new PickerItem("Create…", "pick a folder", () => ShowCreateForm(recent)));
+        foreach (var spec in recent.Items.Take(10))
+            rows.Add(new PickerItem(spec.Folder, "recent · " + (spec.Container ?? "Windows"), () => StartServer(recent, spec)));
+        return rows;
+    }
+
+    /// <summary>
+    /// Running servers this window isn't connected to, a repo's under its
+    /// name. SSH hosts are left out: nvim.exe can't :connect ssh:// yet.
+    /// </summary>
+    private IEnumerable<PickerItem> RunningRows(List<KnownServer> servers)
+    {
+        foreach (var server in servers)
+        {
+            if (server.IsSsh || Views.Any(v => SameServer(v.Address, server.Address))) continue;
+            var text = server.Identity is { Repo: { } repo } identity
+                ? $"{repo} · {ServerMenu.InRepoText(identity)}"
+                : server.Identity?.Name ?? server.Name;
+            var host = server.Host ?? "local";
+            var detail = server.Pid is int pid ? $"{host} · pid {pid}" : host;
+            var tip = server.Identity?.Details().ToList() ?? [];
+            tip.Add(server.Address);
+            var address = server.Address;
+            yield return new PickerItem(text, detail, () => Connect(address), string.Join("\n", tip));
+        }
     }
 
     private void Connect(string address)
@@ -504,7 +379,7 @@ public sealed partial class MainWindow : Window
     {
         recent.Add(spec);
         Log.Write($"new server: start in {spec.Container ?? "Windows"} at {spec.Folder}");
-        int? at = after is not null && _views.IndexOf(after) is var i and >= 0 ? i + 1 : null;
+        int? at = after is not null && _views.IndexOf(after) is >= 0 and var i ? i + 1 : null;
         AddTab(_args with { Server = null, Container = spec.Container, Folder = spec.Folder, Files = [] }, at: at);
     }
 
@@ -560,14 +435,11 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void ShowUnderAddButton(Microsoft.UI.Xaml.Controls.Primitives.FlyoutBase flyout) => flyout.ShowAt(AddButton);
-
     // MARK: App shortcuts
 
     /// <summary>
-    /// Hides the sidebar, our title bar and Windows' title bar, or brings
-    /// them back. The border stays, so the window can still be resized and
-    /// snapped.
+    /// Hides the title bar (servers and buffers) and Windows' title bar, or brings them back.
+    /// The border stays, so the window can still be resized and snapped.
     /// </summary>
     private void ToggleChrome()
     {
@@ -575,27 +447,8 @@ public sealed partial class MainWindow : Window
         TitleArea.Visibility = _chromeHidden ? Visibility.Collapsed : Visibility.Visible;
         Surface.CornerRadius = _chromeHidden ? new CornerRadius(0) : new CornerRadius(8, 8, 0, 0);
         if (AppWindow.Presenter is OverlappedPresenter presenter) presenter.SetBorderAndTitleBar(true, !_chromeHidden);
-        ApplySidebar();
-        ApplyTabpagesVisibility();
         Selected?.FocusInput();
     }
-
-    /// <summary>The sidebar button and Ctrl+Shift+S: hides the sidebar, or shows it, the title bar too if it was hidden.</summary>
-    private void ToggleSidebar()
-    {
-        if (_chromeHidden)
-        {
-            _sidebarOpen = true;
-            ToggleChrome();
-            return;
-        }
-        _sidebarOpen = !_sidebarOpen;
-        ApplySidebar();
-        Selected?.FocusInput();
-    }
-
-    private void ApplySidebar() =>
-        Sidebar.Visibility = _sidebarOpen && !_chromeHidden ? Visibility.Visible : Visibility.Collapsed;
 
     private void Run(AppCommand command)
     {
@@ -612,11 +465,11 @@ public sealed partial class MainWindow : Window
                     Close();
                 }
                 break;
+            case AppCommand.ShowServers:
+                TogglePicker();
+                break;
             case AppCommand.ToggleChrome:
                 ToggleChrome();
-                break;
-            case AppCommand.ToggleSidebar:
-                ToggleSidebar();
                 break;
             case AppCommand.System:
                 break;

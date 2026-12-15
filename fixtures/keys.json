@@ -90,7 +90,7 @@
     { "name": "n", "vk": 78, "mods": ["control", "shift"], "chars": "n", "shifted": "N", "expect": "app", "command": "NewWindow" },
     { "name": "w", "vk": 87, "mods": ["control", "shift"], "chars": "w", "shifted": "W", "expect": "<C-S-w>", "note": "tab shortcuts wait for a design" },
     { "name": "t", "vk": 84, "mods": ["control", "shift"], "chars": "t", "shifted": "T", "expect": "<C-S-t>" },
-    { "name": "o", "vk": 79, "mods": ["control", "shift"], "chars": "o", "shifted": "O", "expect": "<C-S-o>" },
+    { "name": "o", "vk": 79, "mods": ["control", "shift"], "chars": "o", "shifted": "O", "expect": "app", "command": "ShowServers" },
     { "name": "=", "vk": 187, "mods": ["control", "shift"], "chars": "=", "shifted": "+", "expect": "app", "command": "TextBigger" },
     { "name": "-", "vk": 189, "mods": ["control", "shift"], "chars": "-", "shifted": "_", "expect": "app", "command": "TextSmaller" },
     { "name": "0", "vk": 48, "mods": ["control", "shift"], "chars": "0", "shifted": ")", "expect": "app", "command": "TextReset" },

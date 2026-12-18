@@ -1,13 +1,15 @@
 # A WSL container as Neoplex's Linux host
 
-Status: **decided 2026-12-12: the container host is Neoplex's only
-Linux host, run through the `wslc` CLI** (open questions WQ10 and WQ21 in
-[windows.md](windows.md#open-questions)). It replaced a WSL distro host
-the same day. C1, C2 and C5 tested 2026-12-12 on WSL 3.0.5 and all
-passed. C4, C6 and a reboot stand-in for C7 ran the same day; only a
-real reboot is left. See [Test results](#test-results-2026-12-12). The
-first pass of the host is in (`Wslc`, `WslcRelay`, `WslcTests`; see W5 in
-[windows.md](windows.md#phase-wb-wsl-containers)).
+Status: **closed exploration (2026-12-18).** WSL containers were
+Neoplex's Linux host from 2026-12-12 to 2026-12-18 and are now dropped:
+`Wslc`, `WslcRelay`, `wslc://` and `--container` are gone. WSL distros are
+the Linux host again, next to Windows with no mode, and Neoplex keeps a
+distro running while it knows of a server in it; see
+[design/hosts.md](design/hosts.md). This file is kept for the tests and
+measurements (C1–C7), which still describe how WSL behaves, and for
+`relay.lua`, which started here and is still used.
+
+What it said when it was current:
 
 ## Why
 
@@ -364,7 +366,7 @@ tests pass against `neoplex-dev`. Left:
   `wslc container rm neoplex-c7`.
 - Discovery per container in the switcher, New Window in a container,
   first-run host choice, and the latency measurement (W5 in
-  [windows.md](windows.md#phase-wb-wsl-containers)).
+  [windows.md](windows.md#phase-wb-wsl)).
 
 ## Sources
 

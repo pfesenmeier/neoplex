@@ -17,7 +17,11 @@ public sealed partial class TabHeader : StackPanel
         Margin = new Thickness(0, 0, 6, 0),
         Visibility = Visibility.Collapsed,
     };
-    private readonly TextBlock _name = new() { VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _name = new()
+    {
+        VerticalAlignment = VerticalAlignment.Center,
+        FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+    };
 
     public TabHeader()
     {

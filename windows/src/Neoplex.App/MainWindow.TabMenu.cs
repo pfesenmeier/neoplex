@@ -38,20 +38,21 @@ public sealed partial class MainWindow
                 menu.Items.Add(new MenuFlyoutSeparator());
             }
 
-            if (identity is not null)
+            if (identity is not null && view.HostId is not null)
             {
                 var here = new MenuFlyoutItem { Text = "New server in this folder", Icon = new FontIcon { Glyph = "" } }; // CommandPrompt
-                here.Click += (_, _) => StartServer(RecentServers.Load(), new ServerSpec(view.RemoteHost, NativeFolder(identity.Cwd)));
+                here.Click += (_, _) => StartServer(RecentServers.Load(), new ServerSpec(view.HostId ?? HostId.Windows, NativeFolder(identity.Cwd)));
                 menu.Items.Add(here);
 
                 var folder = identity.Root ?? identity.Cwd;
                 var copy = new MenuFlyoutItem { Text = "Copy path", Icon = new FontIcon { Glyph = "" } }; // Copy
                 copy.Click += (_, _) => CopyText(NativeFolder(folder));
                 menu.Items.Add(copy);
-                if (view.RemoteHost is null && Worktrees.IsWindowsPath(folder))
+                // A WSL folder opens through \\wsl.localhost.
+                if (Hosts.Get(view.HostId!).ToWindowsPath(NativeFolder(folder)) is { } windowsFolder)
                 {
                     var explorer = new MenuFlyoutItem { Text = "Open in Explorer", Icon = new FontIcon { Glyph = "" } }; // FolderOpen
-                    explorer.Click += (_, _) => OpenInExplorer(NativeFolder(folder));
+                    explorer.Click += (_, _) => OpenInExplorer(windowsFolder);
                     menu.Items.Add(explorer);
                 }
                 menu.Items.Add(new MenuFlyoutSeparator());
@@ -107,9 +108,9 @@ public sealed partial class MainWindow
 
             foreach (var tree in Worktrees.Parse(vcs, result.Stdout))
             {
-                var open = Views.FirstOrDefault(v => v.IsLive && v.RemoteHost == view.RemoteHost && v.Identity?.Root is { } r && ServerIdentity.SamePath(r, tree.Path));
+                var open = Views.FirstOrDefault(v => v.IsLive && v.HostId == view.HostId && v.Identity?.Root is { } r && ServerIdentity.SamePath(r, tree.Path));
                 var running = servers.FirstOrDefault(s => s.Identity?.Root is { } r && ServerIdentity.SamePath(r, tree.Path)
-                    && (s.Host is null || s.Host == view.RemoteHost));
+                    && s.Host == view.HostId);
                 var entry = new ToggleMenuFlyoutItem
                 {
                     Text = tree.IsMain && vcs == "git" ? $"{tree.Name} (main)" : tree.Name,
@@ -122,7 +123,7 @@ public sealed partial class MainWindow
                 {
                     if (open is not null) Select(open);
                     else if (running is not null) Connect(running.Address);
-                    else StartServer(RecentServers.Load(), new ServerSpec(view.RemoteHost, NativeFolder(path)));
+                    else StartServer(RecentServers.Load(), new ServerSpec(view.HostId ?? HostId.Windows, NativeFolder(path)));
                 };
                 sub.Items.Add(entry);
             }
@@ -225,7 +226,7 @@ public sealed partial class MainWindow
             };
             await dialog.ShowAsync();
             if (created is { } folder)
-                StartServer(RecentServers.Load(), new ServerSpec(view.RemoteHost, NativeFolder(folder)), after: view);
+                StartServer(RecentServers.Load(), new ServerSpec(view.HostId ?? HostId.Windows, NativeFolder(folder)), after: view);
         }
         catch (Exception e)
         {
@@ -238,7 +239,7 @@ public sealed partial class MainWindow
         }
     }
 
-    /// <summary>A folder as the destination writes it: backslashes for Windows, as it is for a container.</summary>
+    /// <summary>A folder as its host writes it: backslashes for Windows, as it is in WSL.</summary>
     private static string NativeFolder(string path) =>
         Worktrees.IsWindowsPath(path) ? path.Replace('/', '\\') : path;
 

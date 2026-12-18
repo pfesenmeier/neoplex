@@ -43,7 +43,7 @@ public class ConPtyTests
     {
         using var client = new NvimClient(new NvimClient.Options
         {
-            Executable = nvim,
+            Spec = new(HostId.Windows, "", nvim),
             ExtraArguments = ["--clean", "-n"],
             AllowOlderNvim = true,
             PathPrefix = prefix,

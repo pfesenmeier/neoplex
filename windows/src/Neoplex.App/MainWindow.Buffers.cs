@@ -69,7 +69,12 @@ public sealed partial class MainWindow
             {
                 if (!_bufferItems.TryGetValue(buffer.Handle, out var item))
                 {
-                    item = new TabViewItem { Tag = buffer.Handle, IsClosable = true };
+                    item = new TabViewItem
+                    {
+                        Tag = buffer.Handle,
+                        IsClosable = true,
+                        HeaderTemplate = (DataTemplate)Buffers.Resources["BufferLabel"],
+                    };
                     _bufferItems[buffer.Handle] = item;
                 }
                 item.Header = buffer.ShortName.Length > 0 ? buffer.ShortName : "[No Name]";

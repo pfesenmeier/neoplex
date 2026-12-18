@@ -294,7 +294,8 @@ public sealed partial class EditorView
         // Outer lines a nested one (<C-r>=) was opened from, as context.
         foreach (var outer in snapshot.Cmdlines.Take(snapshot.Cmdlines.Count - 1))
         {
-            var context = StyledBlock(snapshot, [new StyledChunk(0, outer.FirstChar + outer.Prompt), .. outer.Content], fg);
+            StyledChunk[] chunks = [new StyledChunk(0, outer.FirstChar + outer.Prompt), .. outer.Content];
+            var context = StyledBlock(snapshot, chunks, fg);
             context.Opacity = 0.6;
             CmdlineLines.Children.Add(context);
         }
@@ -398,7 +399,7 @@ public sealed partial class EditorView
         Fill(ShowmodeBorder, ShowmodeText, draw ? snapshot.Showmode : []);
         IReadOnlyList<StyledChunk> right = snapshot.Ruler.Count == 0 ? snapshot.Showcmd
             : snapshot.Showcmd.Count == 0 ? snapshot.Ruler
-            : [.. snapshot.Showcmd, new StyledChunk(0, "   "), .. snapshot.Ruler];
+            : (StyledChunk[])[.. snapshot.Showcmd, new StyledChunk(0, "   "), .. snapshot.Ruler];
         Fill(ShowcmdBorder, ShowcmdText, draw ? right : []);
 
         void Fill(Border border, TextBlock text, IReadOnlyList<StyledChunk> content)

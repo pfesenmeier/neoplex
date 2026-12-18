@@ -21,6 +21,8 @@ namespace Neoplex.App;
 public sealed partial class EditorView : UserControl, IDisposable
 {
     private readonly AppArguments _args;
+    /// <summary>What a new server runs: the arguments' host, folder and nvim, else the settings' default.</summary>
+    private readonly ServerSpec _spec;
     private readonly Clipboard _clipboard;
     private readonly GridRenderer _renderer = new();
     private NvimSession? _session;
@@ -74,6 +76,7 @@ public sealed partial class EditorView : UserControl, IDisposable
     internal EditorView(AppArguments args, Clipboard clipboard)
     {
         _args = args;
+        _spec = args.NewServerSpec(Neoplex.Core.AppSettings.Load());
         _clipboard = clipboard;
         InitializeComponent();
 
@@ -142,20 +145,24 @@ public sealed partial class EditorView : UserControl, IDisposable
     /// <summary>Attached and not ended: closing needs nvim's say.</summary>
     public bool IsLive => _attached && !_exited && _session is not null;
 
-    /// <summary>Where the server runs: a container's name, or Local.</summary>
-    public string Host
+    /// <summary>
+    /// Where the server runs: Windows or a distro, from its address once it has
+    /// one, else from what this tab starts. Null for an SSH server.
+    /// </summary>
+    public HostId? HostId
     {
         get
         {
-            var client = _session?.Current;
-            if (client?.Settings.Container is { } container) return container;
-            if (Address is { } a && NvimAddress.Parse(a) is NvimAddress.Wslc w) return w.Container;
-            return _args.Server is null && _args.Container is { } c ? c : "Local";
+            if (Address is { } a) return NvimAddress.Parse(a) is NvimAddress.Ssh ? null : Hosts.For(a).Id;
+            return _spec.Host;
         }
     }
 
-    /// <summary>The host for a server that isn't on this machine, else null.</summary>
-    public string? RemoteHost => Host == "Local" ? null : Host;
+    /// <summary>What the server's host is called: "Windows", a distro, or the SSH host.</summary>
+    public string Host => HostId?.Label ?? (Address is { } a && NvimAddress.Parse(a) is NvimAddress.Ssh ssh ? ssh.Host : "Remote");
+
+    /// <summary>The host's name for a server that isn't on Windows, else null. Shown before the server's name.</summary>
+    public string? RemoteHost => HostId is { IsWindows: true } ? null : Host;
 
     /// <summary>Not attached yet, and not ended.</summary>
     public bool IsStarting => !_attached && !_exited;
@@ -176,11 +183,7 @@ public sealed partial class EditorView : UserControl, IDisposable
         {
             if (Identity is { } identity) return identity.Name;
             if (Address is not { } a) return Host;
-            return NvimAddress.Parse(a) switch
-            {
-                NvimAddress.Wslc w => Path.GetFileName(w.Path.TrimEnd('/')),
-                var parsed => parsed.Name,
-            };
+            return NvimAddress.Parse(a).Name;
         }
     }
 
@@ -219,26 +222,12 @@ public sealed partial class EditorView : UserControl, IDisposable
         StyleInput();
         if (_focused) Input.Focus(FocusState.Programmatic);
 
-        string? nvim = null;
-        string? container = _args.Server is null ? _args.Container : null;
-        if (container is not null)
+        if (_args.Server is null && !_spec.Host.IsWindows)
         {
-            // After a reboot the first wslc call boots the container session, and a stopped container needs starting.
-            ShowStatus($"Starting {container}…");
+            // nvim comes from the distro's login shell. A stopped distro boots first.
+            ShowStatus($"Starting nvim in {_spec.Host.Label}…");
         }
-        else if (_args.Server is null)
-        {
-            nvim = NvimLocator.Find(_args.Nvim);
-            if (nvim is null)
-            {
-                _exited = true;
-                ShowStatus("Neoplex could not find nvim.exe.\n\nInstall Neovim (winget install Neovim.Neovim), put it on PATH, "
-                    + "or start Neoplex with --nvim <path> or NEOPLEX_NVIM set.");
-                Changed?.Invoke(this);
-                return;
-            }
-        }
-        else if (_args.Files.Count > 0)
+        else if (_args.Server is not null && _args.Files.Count > 0)
         {
             // A running server gets the files with :drop once attached, like a drop.
             _pendingOpen.AddRange(_args.Files.Select(Path.GetFullPath));
@@ -254,15 +243,14 @@ public sealed partial class EditorView : UserControl, IDisposable
         var (cols, rows) = Canvas.ActualWidth <= 0 && InitialSize is { } initial ? initial : GridSize();
         _session = new NvimSession(new NvimClient.Options
         {
-            Executable = nvim,
+            Spec = _spec,
             Server = _args.Server,
-            // With --server, --container only says which container that server is in.
-            Container = _args.Container,
-            // A Windows path for nvim.exe, a container path in a container.
-            WorkingDirectory = _args.Server is null ? _args.Folder : null,
             PathPrefix = pathPrefix,
-            // As given: in a container they are container paths, and Windows ones are dropped with a message.
-            Files = _args.Server is not null ? Array.Empty<string>() : _args.Files,
+            // Windows paths, translated for the host; ones it can't see are dropped with a message.
+            // Relative ones are made full first, since nvim in WSL starts in another folder.
+            Files = _args.Server is not null ? Array.Empty<string>()
+                : _spec.Host.IsWindows ? _args.Files
+                : [.. _args.Files.Select(f => f.StartsWith('/') || f.StartsWith('~') ? f : Path.GetFullPath(f))],
             Columns = cols,
             Rows = rows,
             AllowOlderNvim = _args.AllowOldNvim,
@@ -282,7 +270,7 @@ public sealed partial class EditorView : UserControl, IDisposable
         {
             var version = await _session.StartAsync();
             if (_disposed) return;
-            Log.Write($"attached to nvim {version} at {_args.Server ?? (container is not null ? "wslc://" + container : nvim)} ({_session.Current?.Address})");
+            Log.Write($"attached to nvim {version} at {_args.Server ?? $"{_spec.Host} {_spec.Folder}"} ({_session.Current?.Address})");
             if (_args.OwnsServer && Address is { } owned) _session.Own(owned);
             OnAttached();
             _session.SetFocus(_focused);
@@ -366,6 +354,7 @@ public sealed partial class EditorView : UserControl, IDisposable
                     _attached = false;
                     _exited = true;
                     _detachTimer.Stop();
+                    HostBridges.Shared.Track(this, null);
                     if (end.Disconnect.IsClean) End();
                     else
                     {
@@ -385,6 +374,7 @@ public sealed partial class EditorView : UserControl, IDisposable
         if (_disposed) return;
         _attached = true;
         _exited = false;
+        HostBridges.Shared.Track(this, Address);
         Status.Visibility = Visibility.Collapsed;
         // The session attached at the size it last knew; the tab may have changed since.
         _requestedSize = (-1, -1);
@@ -865,6 +855,7 @@ public sealed partial class EditorView : UserControl, IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        HostBridges.Shared.Track(this, null);
         _blinkTimer.Stop();
         _resizeTimer.Stop();
         _detachTimer.Stop();

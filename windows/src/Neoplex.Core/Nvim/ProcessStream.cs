@@ -5,7 +5,7 @@ namespace Neoplex.Core.Nvim;
 
 /// <summary>
 /// A child process's stdout and stdin as one duplex stream, for transports
-/// that run a program (the wslc relay, later ssh). Disposing closes stdin,
+/// that run a program (the WSL relay, later ssh). Disposing closes stdin,
 /// which ends the relay, and kills the process if it doesn't exit.
 /// </summary>
 public sealed class ProcessStream : Stream

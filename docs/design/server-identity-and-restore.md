@@ -32,7 +32,7 @@ later:
 On the Mac, [vcs-cwd.md](vcs-cwd.md) has Neoplex read `.git` and use
 `proc_pidinfo`. On Windows that doesn't work well:
 
-- Servers in wslc containers have Linux paths Windows can't read directly.
+- Servers in WSL have Linux paths Windows reads only through `\\wsl.localhost`.
 - SSH servers come later.
 - Windows has no cheap way to read another process's working directory.
 
@@ -169,9 +169,11 @@ record ServerSpec(Destination Where, string Folder)  // Folder in the destinatio
 Two gaps in the current code:
 
 - `AppArguments` has no folder.
-- `NvimClient.Options.WorkingDirectory` is always a Windows path, mapped
+- `NvimClient.Options.WorkingDirectory` was always a Windows path, mapped
   into the container by `Wslc.ToContainerPath`. A folder that exists only
-  inside the container, like `/home/me/src/x`, can't be expressed.
+  inside the container, like `/home/me/src/x`, couldn't be expressed.
+  (Since 2026-12-18 the folder is in `ServerSpec`, in the host's own path
+  style; see [hosts.md](hosts.md).)
 
 So `AppArguments` gets a `Folder`, and the working directory becomes a
 path in the destination's own style.
@@ -241,12 +243,12 @@ after a restart. Not needed at first, because step 2 already covers it.
 ## 3. New server wizard
 
 > **First pass built (2026-12-12) as one dialog, not three steps**
-> (`ServerPopover` in a `ContentDialog`), opened by **Create…** in the + menu. The menu keeps
-> New nvim and New nvim in the container, then Create…, Recent ▸ and
-> Connect. The form has Where (Windows, or each wslc container with its
-> state), Folder (completion on Windows and, for a running container,
-> through `wslc exec`; Browse… on Windows; `~` is the home folder) and
-> Start. Recent servers live in
+> (`ServerPopover` in a `ContentDialog`), opened by **Create…** in the + menu.
+> Since 2026-12-18 ([hosts.md](hosts.md)) the menu is grouped by host
+> (Windows, each WSL distro, Remote), each with New nvim and its recent
+> folders. The form has Where (Windows or each WSL distro), Folder
+> (completion on the chosen host; Browse… on Windows; `~` is the home
+> folder) and Start. Containers were dropped. Recent servers live in
 > `%LOCALAPPDATA%\Neoplex\recent.json` until `state.json` exists. The
 > folder is checked before starting. Not yet: repo detection and the
 > worktree step, and the nvim.exe version next to Windows.

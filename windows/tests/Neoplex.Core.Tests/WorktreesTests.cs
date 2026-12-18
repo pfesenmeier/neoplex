@@ -20,7 +20,7 @@ public class WorktreesTests
             HEAD 3333333333333333333333333333333333333333
             detached
 
-            """.Replace("\n", "\r\n");
+            """.ReplaceLineEndings("\r\n");
         Assert.Equal(
             [
                 new Worktree("neoplex", "C:/src/neoplex", "main", true),

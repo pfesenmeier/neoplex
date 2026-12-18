@@ -124,7 +124,9 @@ public class NvimSessionTests
     {
         SkipWithoutNvim();
         var nvim = NvimLocator.Find()!;
-        var pipe = $"//./pipe/neoplex-test-{Guid.NewGuid():N}";
+        var pipe = OperatingSystem.IsWindows()
+            ? $"//./pipe/neoplex-test-{Guid.NewGuid():N}"
+            : Path.Combine(Path.GetTempPath(), $"neoplex-test-{Guid.NewGuid():N}.sock");
         using var server = Process.Start(new ProcessStartInfo(nvim)
         {
             ArgumentList = { "--clean", "-n", "--headless", "--listen", pipe },
@@ -208,8 +210,9 @@ public class NvimSessionTests
         Assert.Equal(address, listed[0].Address);
         Assert.True(listed[0].IsCurrent);
 
+        // The pipe scan only finds servers on Windows.
         var scanned = await ServerDiscovery.ScanAsync();
-        Assert.Contains(scanned, s => s.Address.Equals(address, StringComparison.OrdinalIgnoreCase));
+        if (OperatingSystem.IsWindows()) Assert.Contains(scanned, s => s.Address.Equals(address, StringComparison.OrdinalIgnoreCase));
         h.Session.Current!.Input("<Cmd>qa!<CR>");
         h.Next<NvimSession.Event.Ended>();
     }

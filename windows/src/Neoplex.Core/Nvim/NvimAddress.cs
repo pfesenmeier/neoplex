@@ -81,10 +81,17 @@ public abstract record NvimAddress(string Text)
     public string Name => this switch
     {
         NamedPipe p => p.PipeName,
-        UnixSocket u => System.IO.Path.GetFileName(u.Path.TrimEnd('/')) is { Length: > 0 } n ? n : u.Path,
-        Wsl w => System.IO.Path.GetFileName(w.Path.TrimEnd('/')) is { Length: > 0 } n ? n : w.Text,
+        UnixSocket u => LastSegment(u.Path) is { Length: > 0 } n ? n : u.Path,
+        Wsl w => LastSegment(w.Path) is { Length: > 0 } n ? n : w.Text,
         _ => Text,
     };
+
+    // Splits on both separators: a Windows path reaches here on Linux too, where Path.GetFileName ignores '\'.
+    private static string LastSegment(string path)
+    {
+        var trimmed = path.TrimEnd('/', '\\');
+        return trimmed[(trimmed.LastIndexOfAny(['/', '\\']) + 1)..];
+    }
 }
 
 /// <summary>Opens a duplex stream to a running server, through the host it lives on.</summary>

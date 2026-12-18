@@ -4,7 +4,12 @@ import Testing
 
 struct ChromePaletteTests {
     static func close(_ a: RGBColor, _ b: RGBColor, within: Int = 3) -> Bool {
-        (0 ..< 3).allSatisfy { i in abs(Int((a >> (8 * i)) & 0xFF) - Int((b >> (8 * i)) & 0xFF)) <= within }
+        (0 ..< 3).allSatisfy { i in
+            let shift = 8 * i
+            let x = Int((a >> shift) & 0xFF)
+            let y = Int((b >> shift) & 0xFF)
+            return abs(x - y) <= within
+        }
     }
 
     /// Rex's measured colors, from the same backgrounds.

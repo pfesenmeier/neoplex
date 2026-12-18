@@ -6,7 +6,7 @@
     xmlns:canvas="using:Microsoft.Graphics.Canvas.UI.Xaml">
 
     <Grid x:Name="Root" Background="Black">
-        <!-- The grid. Opaque, so ClearType works (docs/windows.md, Text rendering). -->
+        <!-- The grid. Opaque, so ClearType works. -->
         <canvas:CanvasControl
             x:Name="Canvas"
             IsTabStop="False"
@@ -16,8 +16,7 @@
             Keyboard focus lives here, at nvim's cursor. Chords and named keys are
             taken in PreviewKeyDown; typed text, dead keys, the emoji panel and IME
             composition arrive as its text. It is invisible except while an IME is
-            composing, when it shows the composition inline at the cursor
-            (docs/windows.md, IME). AcceptsReturn keeps the clear button away; Enter
+            composing, when it shows the composition inline at the cursor. AcceptsReturn keeps the clear button away; Enter
             never reaches it outside a composition.
         -->
         <Border

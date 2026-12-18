@@ -1,7 +1,7 @@
 # Neoplex for Windows
 
-A native Windows client for Neovim, in C# and WinUI 3. The plan, with its
-milestones (W0–W16) and open questions, is in [docs/windows.md](../docs/windows.md).
+A native Windows client for Neovim, in C# and WinUI 3. What's left to do
+is in the [top-level README](../README.md#windows).
 
 ## Status
 
@@ -13,7 +13,7 @@ The first slice of W1 and W2:
   `nvim --embed` client, and the Lua both apps send, embedded from
   `Sources/NeoplexCore/Lua`. Ported from `Sources/NeoplexCore`.
 - **Conformance:** the shared key table `fixtures/keys.json`, and the
-  recordings in `fixtures/replay` ([formats](../docs/recording-format.md)), which replay to
+  recordings in `fixtures/replay`, which replay to
   the same screen nvim reported and to a **byte-identical** `.snapshot`
   (`ReplayFixtureTests`).
 - **Neoplex.App** (WinUI 3, unpackaged): one window on one embedded nvim.
@@ -37,22 +37,23 @@ The first slice of W1 and W2:
 new server over its named pipe or TCP address, and `--server <addr>`
 attaches to a running server.
 
-WSL containers (W5, in progress): `--container <name>` runs nvim in a
-WSL container you created (see docs/wslc.md for the setup; Neoplex
-starts it if it is stopped). The server listens on a port the container
-publishes (`-p 127.0.0.1:7700-7709:7700-7709`), so its address is a plain
-`127.0.0.1:<port>` that nvim.exe's `:connect` can use too; without
-published ports it falls back to `wslc://<container>/<socket>` through a
-relay. `:restart` and `:detach` work either way. File arguments are
-container paths, such as `/src/x.rs`. `WslcTests` runs against
-`neoplex-dev`, or `NEOPLEX_TEST_CONTAINER`, and skips without one; the
-TCP-only tests skip when the container publishes no ports.
+WSL (W5): Windows and every installed distro are available at once, with
+no mode. `--host wsl:<distro>` starts the new
+server in that distro (`--host windows` on Windows); with no `--host` the
+default server from Settings starts. A WSL server's address is
+`wsl://<distro>/<socket>`, reached through `relay.lua` run by the
+distro's nvim. `--folder` and file arguments are Windows paths,
+translated for the distro (`C:\src` becomes `/mnt/c/src`), or Linux paths
+as they are. The server menu (Ctrl+Shift+O) groups servers by Windows,
+each distro and Remote. Bridges let nvim's own `:connect` reach the other
+side: nvim.exe through a `\\.\pipe\neoplex.wsl.*` pipe, the distro's nvim
+through a socket in `$XDG_RUNTIME_DIR/neoplex/win/`. `WslTests` runs
+against `NEOPLEX_TEST_DISTRO` or the default distro and skips without
+WSL or nvim there.
 
-Not yet: font lookup by full name (`guifont=JetBrains_Mono_Bold`), containers in the switcher, the Direct3D renderer, the Notepad-style chrome. See
-the roadmap in docs/windows.md.
+Not yet: font lookup by full name (`guifont=JetBrains_Mono_Bold`), the Direct3D renderer, the Notepad-style chrome.
 
-The renderer is Win2D for now, which docs/windows.md (WQ4) allows for W2;
-Vortice Direct2D/Direct3D replaces it in W7.
+The renderer is Win2D for now; a Direct3D renderer will replace it.
 
 ## Build and run
 

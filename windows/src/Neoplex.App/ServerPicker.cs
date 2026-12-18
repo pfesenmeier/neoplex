@@ -10,14 +10,18 @@ namespace Neoplex.App;
 
 /// <summary>One row of the server picker.</summary>
 /// <param name="Text">What the row says, and most of what typing matches.</param>
-/// <param name="Detail">Dimmed on the right: what kind of row it is, or where the server runs.</param>
+/// <param name="Detail">Dimmed on the right: what kind of row it is (open, running, recent…).</param>
 /// <param name="Run">What Enter or a click does. The picker has closed by then.</param>
-public sealed record PickerItem(string Text, string Detail, Action Run, string? ToolTip = null);
+/// <param name="Group">The heading it sits under: where the server lives ("Windows", "WSL · Ubuntu", "Remote"). Null for rows above every group.</param>
+/// <param name="Enabled">False for a row that is shown but can't be run yet; it is dimmed and skipped by the selection.</param>
+public sealed record PickerItem(string Text, string Detail, Action Run, string? ToolTip = null, string? Group = null, bool Enabled = true);
 
 /// <summary>
 /// The server picker, in the pane that slides in over the editor. It works
 /// like mini.pick: typing narrows the rows, Up and Down (or Ctrl+N and
 /// Ctrl+P) move the selection, Enter runs the selected row and Escape closes.
+/// Rows sit under a heading for where their server lives, in the order the
+/// groups first appear; typing keeps that grouping and hides empty groups.
 /// </summary>
 public sealed partial class ServerPicker : Grid
 {
@@ -33,6 +37,7 @@ public sealed partial class ServerPicker : Grid
     {
         SelectionMode = ListViewSelectionMode.Single,
         IsItemClickEnabled = true,
+        ItemContainerTransitions = new Microsoft.UI.Xaml.Media.Animation.TransitionCollection(),
         // The query box keeps the keyboard; the list only shows the selection.
         IsTabStop = false,
         AllowFocusOnInteraction = false,
@@ -46,7 +51,10 @@ public sealed partial class ServerPicker : Grid
     };
 
     private List<PickerItem> _items = [];
+    /// <summary>The rows that can be selected, in list order.</summary>
     private List<PickerItem> _shown = [];
+    /// <summary>The list's items: a row, or null for a heading.</summary>
+    private readonly List<PickerItem?> _rows = [];
 
     public ServerPicker()
     {
@@ -60,11 +68,11 @@ public sealed partial class ServerPicker : Grid
         Children.Add(_status);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_query, "Find a server");
 
-        _query.TextChanged += (_, _) => Refilter(keepSelection: false);
+        _query.TextChanged += (_, _) => Refilter();
         _query.PreviewKeyDown += OnQueryKeyDown;
         _list.ItemClick += (_, e) =>
         {
-            if (e.ClickedItem is ListViewItem { Tag: PickerItem item }) Run(item);
+            if (e.ClickedItem is ListViewItem { Tag: PickerItem { Enabled: true } item }) Run(item);
         };
     }
 
@@ -73,36 +81,91 @@ public sealed partial class ServerPicker : Grid
     {
         _items = [.. items];
         _query.Text = "";
-        Refilter(keepSelection: false);
+        Refilter();
         SetStatus(status);
     }
 
-    /// <summary>Replaces the rows, as when the running servers come in, keeping what's typed and selected.</summary>
-    public void SetItems(IEnumerable<PickerItem> items, string status)
+    /// <summary>
+    /// Discovery adds rows, usually into the groups already shown. The
+    /// selected row stays selected.
+    /// </summary>
+    public void AddServers(List<PickerItem> servers, string status)
     {
-        _items = [.. items];
-        Refilter(keepSelection: true);
         SetStatus(status);
+        if (servers.Count == 0) return;
+        var selected = SelectedItem;
+        // Each new row goes after the last row of its group, so groups stay together.
+        foreach (var server in servers)
+        {
+            int last = _items.FindLastIndex(i => i.Group == server.Group);
+            _items.Insert(last < 0 ? _items.Count : last + 1, server);
+        }
+        Render();
+        int index = selected is null ? -1 : _shown.IndexOf(selected);
+        Select(index < 0 ? FirstEnabled() : index);
     }
+
+    private PickerItem? SelectedItem =>
+        _list.SelectedIndex >= 0 && _list.SelectedIndex < _rows.Count ? _rows[_list.SelectedIndex] : null;
 
     public void FocusQuery() => _query.Focus(FocusState.Programmatic);
 
     private void SetStatus(string status)
     {
-        _status.Text = status;
-        _status.Visibility = status.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        // Keep a line reserved so discovery never resizes the list viewport.
+        _status.Text = status.Length == 0 ? " " : status;
     }
 
-    private void Refilter(bool keepSelection)
+    /// <summary>The rows typing matches, best first within each group, groups in their first order.</summary>
+    private List<PickerItem> Matches()
     {
-        var selected = keepSelection && _list.SelectedIndex >= 0 && _list.SelectedIndex < _shown.Count ? _shown[_list.SelectedIndex] : null;
-        _shown = Fuzzy.Filter(_query.Text, _items, i => i.Text + " " + i.Detail);
-        _list.Items.Clear();
-        foreach (var item in _shown) _list.Items.Add(Row(item));
-        // The same row stays selected when it's still there; otherwise the best match.
-        int index = selected is null ? -1 : _shown.FindIndex(i => i.Text == selected.Text && i.Detail == selected.Detail);
-        Select(index >= 0 ? index : 0);
+        var matches = Fuzzy.Filter(_query.Text, _items, i => $"{i.Text} {i.Detail} {i.Group}");
+        var order = _items.Select(i => i.Group).Distinct().ToList();
+        return [.. matches.Select((m, i) => (m, i)).OrderBy(x => order.IndexOf(x.m.Group)).ThenBy(x => x.i).Select(x => x.m)];
     }
+
+    private void Refilter()
+    {
+        Render();
+        Select(FirstEnabled());
+    }
+
+    /// <summary>Rebuilds the list from the matches, with a heading before each group.</summary>
+    private void Render()
+    {
+        _shown = Matches();
+        _list.Items.Clear();
+        _rows.Clear();
+        string? group = null;
+        foreach (var item in _shown)
+        {
+            if (item.Group is { } g && g != group)
+            {
+                _list.Items.Add(Heading(g));
+                _rows.Add(null);
+            }
+            group = item.Group;
+            _list.Items.Add(Row(item));
+            _rows.Add(item);
+        }
+    }
+
+    private int FirstEnabled() => _shown.FindIndex(i => i.Enabled);
+
+    private static ListViewItem Heading(string text) => new()
+    {
+        Content = new TextBlock
+        {
+            Text = text,
+            FontSize = 12,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            Opacity = 0.7,
+            Margin = new Thickness(0, 6, 0, 0),
+        },
+        IsEnabled = false,
+        IsHitTestVisible = false,
+        MinHeight = 28,
+    };
 
     private static ListViewItem Row(PickerItem item)
     {
@@ -114,21 +177,40 @@ public sealed partial class ServerPicker : Grid
         SetColumn(detail, 1);
         grid.Children.Add(detail);
         var row = new ListViewItem { Content = grid, Tag = item, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+        if (!item.Enabled) grid.Opacity = 0.5;
         if (item.ToolTip is { } tip) ToolTipService.SetToolTip(row, tip);
         return row;
     }
 
+    /// <summary>Selects the index-th selectable row (an index into <see cref="_shown"/>).</summary>
     private void Select(int index)
     {
-        if (_shown.Count == 0)
+        if (_shown.Count == 0 || index < 0)
         {
             _list.SelectedIndex = -1;
             return;
         }
-        // Moving past either end wraps around, as in mini.pick.
-        index = ((index % _shown.Count) + _shown.Count) % _shown.Count;
-        _list.SelectedIndex = index;
-        _list.ScrollIntoView(_list.Items[index]);
+        index = Math.Min(index, _shown.Count - 1);
+        int at = _rows.IndexOf(_shown[index]);
+        _list.SelectedIndex = at;
+        // Show the group's heading too when the first row of a group is selected.
+        _list.ScrollIntoView(_list.Items[at > 0 && _rows[at - 1] is null ? at - 1 : at]);
+    }
+
+    /// <summary>Moves the selection by one enabled row; past either end wraps around, as in mini.pick.</summary>
+    private void Move(int step)
+    {
+        if (_shown.Count == 0) return;
+        int current = SelectedItem is { } item ? _shown.IndexOf(item) : -1;
+        for (int n = 1; n <= _shown.Count; n++)
+        {
+            int next = (((current + step * n) % _shown.Count) + _shown.Count) % _shown.Count;
+            if (_shown[next].Enabled)
+            {
+                Select(next);
+                return;
+            }
+        }
     }
 
     private void OnQueryKeyDown(object sender, KeyRoutedEventArgs e)
@@ -139,15 +221,15 @@ public sealed partial class ServerPicker : Grid
             case VirtualKey.Down:
             case VirtualKey.N when ctrl:
             case VirtualKey.J when ctrl:
-                Select(_list.SelectedIndex + 1);
+                Move(1);
                 break;
             case VirtualKey.Up:
             case VirtualKey.P when ctrl:
             case VirtualKey.K when ctrl:
-                Select(_list.SelectedIndex - 1);
+                Move(-1);
                 break;
             case VirtualKey.Enter:
-                if (_list.SelectedIndex >= 0 && _list.SelectedIndex < _shown.Count) Run(_shown[_list.SelectedIndex]);
+                if (SelectedItem is { Enabled: true } selected) Run(selected);
                 break;
             case VirtualKey.Escape:
             case VirtualKey.O when ctrl && shift:

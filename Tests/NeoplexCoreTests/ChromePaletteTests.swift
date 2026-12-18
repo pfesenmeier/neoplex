@@ -7,7 +7,7 @@ struct ChromePaletteTests {
         (0 ..< 3).allSatisfy { i in abs(Int((a >> (8 * i)) & 0xFF) - Int((b >> (8 * i)) & 0xFF)) <= within }
     }
 
-    /// Rex's measured colors (docs/design/rex.md), from the same backgrounds.
+    /// Rex's measured colors, from the same backgrounds.
     @Test func matchesRex() {
         let darkGlass = ChromePalette(background: 0x171B1E, darkAppearance: true, style: .glass, tinted: true)
         #expect(darkGlass.isDark)

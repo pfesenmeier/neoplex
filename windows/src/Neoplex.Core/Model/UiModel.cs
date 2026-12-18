@@ -459,7 +459,7 @@ public sealed class UiModel
     public (int Row, int Col)? ScreenCursor =>
         Origin(Cursor.Grid) is { } o ? (o.Row + Cursor.Row, o.Col + Cursor.Col) : null;
 
-    // MARK: Text snapshot (must match the Mac app's byte for byte; docs/windows.md, Conformance)
+    // MARK: Text snapshot (must match the Mac app's byte for byte)
 
     /// <summary>
     /// A plain-text picture of the model, for replay tests. Each grid prints

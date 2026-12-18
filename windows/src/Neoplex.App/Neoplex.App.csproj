@@ -3,7 +3,7 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net11.0-windows10.0.22621.0</TargetFramework>
-    <!-- Windows 11 22H2+ (docs/windows.md, WQ1). -->
+    <!-- Windows 11 22H2+. -->
     <TargetPlatformMinVersion>10.0.22621.0</TargetPlatformMinVersion>
     <RootNamespace>Neoplex.App</RootNamespace>
     <AssemblyName>Neoplex</AssemblyName>

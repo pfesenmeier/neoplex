@@ -32,7 +32,7 @@ public class ClipboardProviderTests
         var board = new FakeClipboard();
         using var client = new NvimClient(new NvimClient.Options
         {
-            Executable = nvim,
+            Spec = new(HostId.Windows, "", nvim),
             ExtraArguments = ["--clean", "-n"],
             AllowOlderNvim = true,
             InstallClipboard = true,

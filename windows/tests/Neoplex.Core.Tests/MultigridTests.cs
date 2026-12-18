@@ -143,7 +143,7 @@ public class MultigridTests
 
         using var client = new NvimClient(new NvimClient.Options
         {
-            Executable = nvim,
+            Spec = new(HostId.Windows, "", nvim),
             Columns = 40,
             Rows = 12,
             ExtraArguments = ["--clean", "-n"],

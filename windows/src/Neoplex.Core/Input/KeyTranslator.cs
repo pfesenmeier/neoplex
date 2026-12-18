@@ -38,14 +38,14 @@ public abstract record KeyAction
     public sealed record Input(string Keys) : KeyAction;
     /// <summary>Leave it to the text input path (the app's input box): plain typing, dead keys, IME.</summary>
     public sealed record Text : KeyAction { public static readonly Text Instance = new(); }
-    /// <summary>A chord the app keeps (docs/windows.md WQ5). nvim never sees it.</summary>
+    /// <summary>A chord the app keeps. nvim never sees it.</summary>
     public sealed record AppShortcut(AppCommand Command) : KeyAction;
 }
 
 /// <summary>
 /// Turns Windows key presses into nvim_input notation. The Windows
-/// counterpart of the Mac app's KeyTranslator, following the policy in
-/// docs/windows.md (WQ5): every Ctrl and Alt chord goes to nvim, and Alt is Meta.
+/// counterpart of the Mac app's KeyTranslator, following this
+/// policy: every Ctrl and Alt chord goes to nvim, and Alt is Meta.
 /// </summary>
 public static class KeyTranslator
 {

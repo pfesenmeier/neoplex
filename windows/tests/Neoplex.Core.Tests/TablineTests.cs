@@ -79,7 +79,7 @@ public class TablineTests
 
         using var client = new NvimClient(new NvimClient.Options
         {
-            Executable = nvim,
+            Spec = new(HostId.Windows, "", nvim),
             Columns = 40,
             Rows = 10,
             ExtraArguments = ["--clean", "-n"],

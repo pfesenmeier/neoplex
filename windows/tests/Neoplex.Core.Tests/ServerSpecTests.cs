@@ -2,27 +2,9 @@ using Neoplex.Core.Nvim;
 
 namespace Neoplex.Core.Tests;
 
-/// <summary>The + popover's pieces that need no window: container list, folder paths and recent servers.</summary>
+/// <summary>The + dialog's pieces that need no window: folder paths and recent servers.</summary>
 public class ServerSpecTests
 {
-    [Fact]
-    public void ReadsTheContainerList()
-    {
-        // As wslc container list --all --format json prints it: one object per line.
-        const string list = """
-            {"ID":"ada1a03ea09d","Names":"neoplex-porttest","State":"running","Status":"Up 4 hours"}
-            {"ID":"09301f04c5a8","Names":"b-stopped","State":"exited","Status":"Exited (0)"}
-            {"ID":"3ffd2fb73a0c","Names":"/neoplex-dev,alias","State":"running"}
-            not json
-            {"ID":"x"}
-            """;
-        Assert.Equal(
-            [new("neoplex-dev", true), new("neoplex-porttest", true), new("b-stopped", false)],
-            Wslc.ParseContainerList(list));
-        Assert.Equal([new("a", false)], Wslc.ParseContainerList("""[{"Names":"a","State":"created"}]"""));
-        Assert.Empty(Wslc.ParseContainerList(""));
-    }
-
     [Fact]
     public void ExpandsHomeOnlyForTildeAlone()
     {
@@ -55,13 +37,15 @@ public class ServerSpecTests
         Assert.Equal("C:", FolderPath.Name(@"C:\"));
     }
 
+    private static readonly HostId Dev = HostId.Wsl("dev");
+
     [Fact]
-    public void ComparesWindowsFoldersLooselyAndContainerFoldersExactly()
+    public void ComparesWindowsFoldersLooselyAndLinuxFoldersExactly()
     {
-        Assert.True(new ServerSpec(null, @"C:\Src\Neoplex\").SameAs(new ServerSpec(null, "c:/src/neoplex")));
-        Assert.True(new ServerSpec("Dev", "/src/x/").SameAs(new ServerSpec("dev", "/src/x")));
-        Assert.False(new ServerSpec("dev", "/src/X").SameAs(new ServerSpec("dev", "/src/x")));
-        Assert.False(new ServerSpec(null, "/src/x").SameAs(new ServerSpec("dev", "/src/x")));
+        Assert.True(new ServerSpec(HostId.Windows, @"C:\Src\Neoplex\").SameAs(new ServerSpec(HostId.Windows, "c:/src/neoplex")));
+        Assert.True(new ServerSpec(HostId.Wsl("Dev"), "/src/x/").SameAs(new ServerSpec(Dev, "/src/x")));
+        Assert.False(new ServerSpec(Dev, "/src/X").SameAs(new ServerSpec(Dev, "/src/x")));
+        Assert.False(new ServerSpec(HostId.Windows, "/src/x").SameAs(new ServerSpec(Dev, "/src/x")));
     }
 
     [Fact]
@@ -74,12 +58,13 @@ public class ServerSpecTests
             var recent = RecentServers.Load(path);
             Assert.Empty(recent.Items);
 
-            recent.Add(new ServerSpec(null, @"C:\src\a"));
-            recent.Add(new ServerSpec("dev", "/src/b"));
-            recent.Add(new ServerSpec(null, @"c:\src\a\"));
-            Assert.Equal([new ServerSpec(null, @"c:\src\a\"), new ServerSpec("dev", "/src/b")], RecentServers.Load(path).Items);
+            recent.Add(new ServerSpec(HostId.Windows, @"C:\src\a"));
+            recent.Add(new ServerSpec(Dev, "/src/b"));
+            recent.Add(new ServerSpec(HostId.Windows, @"c:\src\a\"));
+            Assert.Equal([new ServerSpec(HostId.Windows, @"c:\src\a\"), new ServerSpec(Dev, "/src/b")], RecentServers.Load(path).Items);
+            Assert.Contains("\"host\": \"wsl:dev\"", File.ReadAllText(path));
 
-            for (int i = 0; i < RecentServers.Limit + 5; i++) recent.Add(new ServerSpec("dev", $"/src/{i}"));
+            for (int i = 0; i < RecentServers.Limit + 5; i++) recent.Add(new ServerSpec(Dev, $"/src/{i}"));
             var loaded = RecentServers.Load(path).Items;
             Assert.Equal(RecentServers.Limit, loaded.Count);
             Assert.Equal($"/src/{RecentServers.Limit + 4}", loaded[0].Folder);
@@ -90,6 +75,61 @@ public class ServerSpecTests
         finally
         {
             dir.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void MigratesRecentServersFromBeforeHosts()
+    {
+        var dir = Directory.CreateTempSubdirectory("neoplex-recent");
+        try
+        {
+            var path = Path.Combine(dir.FullName, "recent.json");
+            // Old entries: no host means Windows; container entries go.
+            File.WriteAllText(path, """[{"Container": null, "Folder": "C:\\src\\a"}, {"Container": "neoplex-dev", "Folder": "/src/c"}]""");
+            // The old WSL mode kept one file per distro.
+            var old = Path.Combine(dir.FullName, "recent-wsl-Ubuntu-24.04.json");
+            File.WriteAllText(old, """[{"Folder": "/home/me/src"}]""");
+
+            var items = RecentServers.Load(path).Items;
+            Assert.Equal([new ServerSpec(HostId.Windows, @"C:\src\a"), new ServerSpec(HostId.Wsl("Ubuntu-24.04"), "/home/me/src")], items);
+            Assert.False(File.Exists(old));
+            Assert.Equal(items, RecentServers.Load(path).Items);
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void SettingsRoundTripAndMigrateWslMode()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"neoplex-settings-{Guid.NewGuid():N}.json");
+        try
+        {
+            Assert.Equal(new AppSettings(), AppSettings.Load(path));
+            Assert.Equal(HostId.Windows, AppSettings.Load(path).DefaultServer.Host);
+
+            var wsl = new AppSettings { DefaultServer = new ServerSpec(HostId.Wsl("Ubuntu"), "~/src") };
+            Assert.True(wsl.Save(path));
+            var text = File.ReadAllText(path);
+            Assert.Contains("\"defaultServer\"", text);
+            Assert.Contains("\"host\": \"wsl:Ubuntu\"", text);
+            Assert.Equal(wsl, AppSettings.Load(path));
+
+            // WSL mode becomes a default server in its distro; Windows mode changes nothing.
+            File.WriteAllText(path, """{"host": "Wsl", "distro": "Ubuntu-24.04"}""");
+            Assert.Equal(new ServerSpec(HostId.Wsl("Ubuntu-24.04"), ""), AppSettings.Load(path).DefaultServer);
+            File.WriteAllText(path, """{"host": "Windows", "distro": "Ubuntu-24.04"}""");
+            Assert.Equal(new AppSettings(), AppSettings.Load(path));
+
+            File.WriteAllText(path, "{ not json");
+            Assert.Equal(new AppSettings(), AppSettings.Load(path));
+        }
+        finally
+        {
+            File.Delete(path);
         }
     }
 }

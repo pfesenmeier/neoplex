@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- No WinUI and no Windows APIs, so it builds and tests anywhere (docs/windows.md, Architecture). -->
+  <!-- No WinUI and no Windows APIs, so it builds and tests anywhere. -->
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
     <RootNamespace>Neoplex.Core</RootNamespace>

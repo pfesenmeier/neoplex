@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-    The Create… form from the + menu: start nvim on Windows or in a WSL
-    container, in a folder. Shown in a ContentDialog, which supplies the
+    The Create… form from the server menu: start nvim on Windows or in a WSL
+    distro, in a folder. Shown in a ContentDialog, which supplies the
     title and the Start and Cancel buttons.
 -->
 <UserControl

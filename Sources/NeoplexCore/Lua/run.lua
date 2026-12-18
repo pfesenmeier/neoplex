@@ -1,6 +1,5 @@
 -- Runs a command on this server without blocking nvim, so git and jj run
--- where the server is, with its paths and PATH, in a container too
--- (docs/design/server-identity-and-restore.md, Running it).
+-- where the server is, with its paths and PATH, in a container too.
 -- Arguments: a UI's channel id, a request id, the command as a list, and the
 -- folder to run it in.
 -- When the command ends, sends 'neoplex.run' {id, {code, stdout, stderr}} to

@@ -3,8 +3,8 @@ import NeoplexCore
 import NeoplexRender
 
 /// The window's content: a frame around one card, the card holding a header
-/// and the grid, in the spirit of a Rex window with one pane
-/// (docs/design/rex.md). Sizes are Rex's, in points.
+/// and the grid, in the spirit of a Rex window with one pane.
+/// Sizes are Rex's, in points.
 ///
 /// There is no titlebar. The traffic lights sit in the card's header, next
 /// to the title, and the frame and header drag the window.

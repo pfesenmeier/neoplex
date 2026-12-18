@@ -4,8 +4,8 @@ import NeoplexCore
 import NeoplexRender
 import QuartzCore
 
-// Times full-frame draws with both backends, for the numbers in
-// docs/roadmap.md (M2's baseline, M7's target). Build it in release:
+// Times full-frame draws with both backends, to compare against
+// a frame-time target. Build it in release:
 //
 //     swift run -c release neoplex-bench [--frames N]
 //

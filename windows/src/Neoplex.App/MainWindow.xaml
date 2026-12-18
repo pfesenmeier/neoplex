@@ -6,7 +6,7 @@
     xmlns:local="using:Neoplex.App"
     Title="Neoplex">
 
-    <!-- Mica behind the chrome, as in Notepad (docs/windows.md, Look and feel). -->
+    <!-- Mica behind the chrome, as in Notepad. -->
     <Window.SystemBackdrop>
         <MicaBackdrop />
     </Window.SystemBackdrop>
@@ -43,14 +43,14 @@
                 VerticalAlignment="Top"
                 Background="Transparent"
                 BorderThickness="0"
-                ToolTipService.ToolTip="Servers"
-                AutomationProperties.Name="Servers">
+                ToolTipService.ToolTip="Toggle menu"
+                AutomationProperties.Name="Toggle menu">
                 <FontIcon Glyph="&#xE700;" FontSize="14" />
             </Button>
-            <Button
+            <DropDownButton
                 x:Name="ServerButton"
                 Grid.Column="1"
-                Margin="2,8,4,0"
+                Margin="6,8,12,0"
                 Height="32"
                 Padding="8,0,8,0"
                 VerticalAlignment="Top"
@@ -68,6 +68,10 @@
                 AllowDropTabs="False"
                 AutomationProperties.Name="Buffers">
                 <TabView.Resources>
+                    <DataTemplate x:Key="BufferLabel">
+                        <TextBlock Text="{Binding}" MinWidth="48" Margin="6,0,0,0"
+                                   TextAlignment="Center" TextTrimming="CharacterEllipsis" />
+                    </DataTemplate>
                     <x:Double x:Key="TabViewItemMinWidth">0</x:Double>
                     <x:Double x:Key="TabViewItemMaxWidth">220</x:Double>
                 </TabView.Resources>
@@ -85,25 +89,68 @@
             CornerRadius="8,8,0,0">
             <!--
                 The server picker slides in over the editors from the left.
-                Overlay mode leaves the editors where they are, so nvim's grid
+                CompactOverlay reserves only the icon rail, so nvim's grid
                 doesn't resize; a click outside the pane closes it.
             -->
             <SplitView
                 x:Name="PickerPane"
-                DisplayMode="Overlay"
+                DisplayMode="CompactOverlay"
+                CompactPaneLength="48"
                 PanePlacement="Left"
                 OpenPaneLength="380"
                 LightDismissOverlayMode="Off"
                 PaneBackground="{ThemeResource SolidBackgroundFillColorBaseBrush}">
                 <SplitView.Pane>
-                    <Border
-                        BorderThickness="0,0,1,0"
-                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
-                        <local:ServerPicker x:Name="Picker" />
-                    </Border>
+                    <Grid>
+                        <Grid x:Name="IconRail" Width="48" HorizontalAlignment="Left">
+                            <Button x:Name="ServersButton" Margin="4,8" Width="40" Height="40" Padding="0"
+                                    VerticalAlignment="Top" Background="Transparent" BorderThickness="0"
+                                    ToolTipService.ToolTip="Servers (Ctrl+Shift+O)" AutomationProperties.Name="Servers">
+                                <FontIcon Glyph="&#xE968;" FontSize="18" />
+                            </Button>
+                            <Button x:Name="RailSettingsButton" Margin="4,8" Width="40" Height="40" Padding="0"
+                                    VerticalAlignment="Bottom" Background="Transparent" BorderThickness="0"
+                                    ToolTipService.ToolTip="Settings (Ctrl+Shift+,)" AutomationProperties.Name="Settings">
+                                <SymbolIcon Symbol="Setting" />
+                            </Button>
+                        </Grid>
+                        <Grid x:Name="ExpandedMenu" Visibility="Collapsed" BorderThickness="0,0,1,0"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                            <Grid.RenderTransform>
+                                <TranslateTransform x:Name="MenuOffset" />
+                            </Grid.RenderTransform>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="*" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+                            <local:ServerPicker x:Name="Picker" />
+                            <Grid Grid.Row="1" Padding="8" BorderThickness="0,1,0,0"
+                                  BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}">
+                                <Button x:Name="SettingsButton" AutomationProperties.Name="Settings"
+                                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                        Background="Transparent" BorderThickness="0" Padding="12,10">
+                                    <Grid ColumnSpacing="12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <SymbolIcon Symbol="Setting" />
+                                        <TextBlock Grid.Column="1" Text="Settings" VerticalAlignment="Center" />
+                                        <TextBlock Grid.Column="2" Text="Ctrl+Shift+," VerticalAlignment="Center"
+                                                   Style="{ThemeResource CaptionTextBlockStyle}"
+                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    </Grid>
+                                </Button>
+                            </Grid>
+                        </Grid>
+                    </Grid>
                 </SplitView.Pane>
                 <Grid x:Name="Editors" />
             </SplitView>
         </Border>
+
+        <!-- Settings cover the editing surface; the back arrow or Esc returns to nvim. -->
+        <local:SettingsPage x:Name="SettingsView" Grid.Row="1" Visibility="Collapsed" />
     </Grid>
 </Window>

@@ -6,9 +6,9 @@ using Neoplex.Core.Nvim;
 namespace Neoplex.App;
 
 /// <summary>
-/// The Create… form from the + menu, shown in a dialog: pick where nvim runs
-/// (Windows or a WSL container) and a folder. It opens with the last
-/// destination and folder filled in.
+/// The Create… form from the server menu, shown in a dialog: pick where nvim
+/// runs (Windows or a WSL distro) and a folder. It opens with the last
+/// destination and folder filled in, or the settings' default.
 /// </summary>
 public sealed partial class ServerPopover : UserControl
 {
@@ -17,27 +17,23 @@ public sealed partial class ServerPopover : UserControl
 
     private readonly RecentServers _recent;
     private readonly Microsoft.UI.WindowId _window;
-    private readonly string _home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-    /// <summary>Folder listings already fetched, by container (empty for Windows) and folder.</summary>
-    private readonly Dictionary<(string, string), List<string>?> _listings = [];
+    private readonly FolderCompletion _completer = new();
+    private readonly Neoplex.Core.AppSettings _settings = Neoplex.Core.AppSettings.Load();
     private CancellationTokenSource? _completion;
     private bool _starting;
 
-    /// <param name="preferredContainer">The container to offer when nothing recent says otherwise (from --container).</param>
-    public ServerPopover(RecentServers recent, Microsoft.UI.WindowId window, string? preferredContainer)
+    public ServerPopover(RecentServers recent, Microsoft.UI.WindowId window)
     {
         _recent = recent;
         _window = window;
         InitializeComponent();
 
-        // Until wslc answers, offer Windows and the containers named before.
-        var known = recent.Items.Select(s => s.Container).OfType<string>()
-            .Append(preferredContainer).OfType<string>()
-            .Distinct(StringComparer.OrdinalIgnoreCase).Select(n => new Wslc.ContainerInfo(n, Running: true));
-        FillDestinations(Wslc.Executable is null ? [] : [.. known]);
+        // Until wsl.exe answers, offer Windows and the hosts named before.
         var last = recent.Items.FirstOrDefault();
-        SelectDestination(last?.Container);
-        FolderBox.Text = last?.Folder ?? "";
+        var start = last?.Host ?? _settings.DefaultServer.Host;
+        FillDestinations([HostId.Windows, .. recent.Items.Select(r => r.Host), _settings.DefaultServer.Host]);
+        SelectDestination(start);
+        FolderBox.Text = last?.Folder ?? _settings.DefaultServer.Folder;
 
         Destination.SelectionChanged += (_, _) => OnDestinationChanged();
         FolderBox.TextChanged += (_, e) =>
@@ -64,28 +60,28 @@ public sealed partial class ServerPopover : UserControl
         };
 
         UpdateForDestination();
-        if (Wslc.Executable is not null) LoadContainers();
+        if (Hosts.WslInstalled) LoadDistros();
     }
 
     // MARK: Destination
 
-    private string? SelectedContainer => (Destination.SelectedItem as ComboBoxItem)?.Tag as string;
+    private HostId SelectedHost => (Destination.SelectedItem as ComboBoxItem)?.Tag as HostId ?? HostId.Windows;
 
-    private bool IsWindows => SelectedContainer is null;
+    private INvimHost Host => Hosts.Get(SelectedHost);
+
+    private bool IsWindows => SelectedHost.IsWindows;
 
     private char Separator => IsWindows ? '\\' : '/';
 
-    /// <summary>Containers known to be running, so completion never starts a stopped one.</summary>
-    private readonly HashSet<string> _running = new(StringComparer.OrdinalIgnoreCase);
-
-    private void FillDestinations(List<Wslc.ContainerInfo> containers)
+    private void FillDestinations(IEnumerable<HostId> hosts)
     {
-        _running.Clear();
-        _running.UnionWith(containers.Where(c => c.Running).Select(c => c.Name));
         Destination.Items.Clear();
-        Destination.Items.Add(new ComboBoxItem { Content = Row("Windows", "nvim.exe"), Tag = null });
-        foreach (var c in containers)
-            Destination.Items.Add(new ComboBoxItem { Content = Row(c.Name, c.Running ? "WSL container" : "WSL container · stopped"), Tag = c.Name });
+        foreach (var host in hosts.Distinct())
+            Destination.Items.Add(new ComboBoxItem
+            {
+                Content = Row(host.Label, host.IsWindows ? "nvim.exe" : "WSL"),
+                Tag = host,
+            });
     }
 
     private static Grid Row(string name, string detail)
@@ -100,32 +96,20 @@ public sealed partial class ServerPopover : UserControl
         return grid;
     }
 
-    private void SelectDestination(string? container)
+    private void SelectDestination(HostId host)
     {
-        var match = Destination.Items.OfType<ComboBoxItem>()
-            .FirstOrDefault(i => string.Equals(i.Tag as string, container, StringComparison.OrdinalIgnoreCase));
+        var match = Destination.Items.OfType<ComboBoxItem>().FirstOrDefault(i => Equals(i.Tag, host));
         Destination.SelectedItem = match ?? Destination.Items[0];
     }
 
-    /// <summary>Lists every container, keeping the one selected.</summary>
-    private async void LoadContainers()
+    /// <summary>Lists every installed distro, keeping the one selected.</summary>
+    private async void LoadDistros()
     {
-        List<Wslc.ContainerInfo> containers;
-        try
-        {
-            containers = await Wslc.ListContainersAsync();
-        }
-        catch (Wslc.WslcException e)
-        {
-            Log.Write("listing containers failed: " + e.Message);
-            return;
-        }
-        var selected = SelectedContainer;
-        // A container that's gone stays selectable while it is selected, so the box doesn't jump.
-        if (selected is not null && !containers.Any(c => c.Name.Equals(selected, StringComparison.OrdinalIgnoreCase)))
-            containers.Add(new Wslc.ContainerInfo(selected, Running: false));
+        var distros = await Hosts.DistrosAsync();
+        var selected = SelectedHost;
         _suppressDestinationChange = true;
-        FillDestinations(containers);
+        // A distro that's gone stays selectable while it is selected, so the box doesn't jump.
+        FillDestinations([HostId.Windows, .. distros.Select(d => d.Id), selected]);
         SelectDestination(selected);
         _suppressDestinationChange = false;
     }
@@ -135,10 +119,11 @@ public sealed partial class ServerPopover : UserControl
     private void OnDestinationChanged()
     {
         if (_suppressDestinationChange || Destination.SelectedItem is null) return;
-        // The folder last used there, if any: a Windows path means nothing in a container.
-        var container = SelectedContainer;
-        var last = _recent.Items.FirstOrDefault(s => string.Equals(s.Container, container, StringComparison.OrdinalIgnoreCase));
-        SetFolderText(last?.Folder ?? "");
+        // The folder last used there, if any: a Windows path means little in a distro.
+        var host = SelectedHost;
+        var last = _recent.Items.FirstOrDefault(s => s.Host == host)?.Folder
+            ?? (host == _settings.DefaultServer.Host ? _settings.DefaultServer.Folder : "");
+        SetFolderText(last);
         FolderBox.ItemsSource = null;
         UpdateForDestination();
     }
@@ -146,7 +131,9 @@ public sealed partial class ServerPopover : UserControl
     private void UpdateForDestination()
     {
         BrowseButton.Visibility = IsWindows ? Visibility.Visible : Visibility.Collapsed;
-        FolderBox.PlaceholderText = IsWindows ? $"~  ({_home})" : "~  (the container user's home)";
+        FolderBox.PlaceholderText = IsWindows
+            ? $"~  ({Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)})"
+            : $"~  (your home in {SelectedHost.Label})";
         ClearError();
         UpdateSummary();
     }
@@ -154,12 +141,11 @@ public sealed partial class ServerPopover : UserControl
     private void UpdateSummary()
     {
         var folder = FolderBox.Text.Trim();
-        Summary.Text = $"nvim in {SelectedContainer ?? "Windows"} at {(folder.Length > 0 ? folder : "~")}";
+        Summary.Text = $"nvim {(IsWindows ? "on" : "in")} {SelectedHost.Label} at {(folder.Length > 0 ? folder : "~")}";
         ToolTipService.SetToolTip(Summary, Summary.Text);
     }
 
     // MARK: Folder
-
     private void SetFolderText(string text)
     {
         FolderBox.Text = text;
@@ -202,63 +188,16 @@ public sealed partial class ServerPopover : UserControl
         _completion?.Cancel();
         var cancel = (_completion = new CancellationTokenSource()).Token;
         var typed = FolderBox.Text;
-        var container = SelectedContainer;
+        var host = Host;
         try
         {
             await Task.Delay(120, cancel);
-            var suggestions = await SuggestionsAsync(typed, container, cancel);
+            var suggestions = await _completer.SuggestionsAsync(host, typed, cancel);
             if (cancel.IsCancellationRequested) return;
             FolderBox.ItemsSource = suggestions;
             FolderBox.IsSuggestionListOpen = suggestions.Count > 0;
         }
         catch (OperationCanceledException) { }
-    }
-
-    private async Task<List<string>> SuggestionsAsync(string typed, string? container, CancellationToken cancel)
-    {
-        bool windows = container is null;
-        // ~ is listed as the home folder but shown as typed.
-        string? home = windows ? _home : await HomeOfRunningAsync(container!);
-        if (home is null) return [];
-        var expanded = FolderPath.ExpandHome(typed == "~" ? "~" + Separator : typed, home, windows);
-        if (FolderPath.SplitForCompletion(expanded, windows) is not var (parent, prefix)) return [];
-
-        var key = (container ?? "", parent);
-        if (!_listings.TryGetValue(key, out var listing))
-        {
-            listing = windows ? ListWindows(parent) : await Wslc.DirectoriesAsync(container!, parent, cancel);
-            _listings[key] = listing;
-        }
-        if (listing is null) return [];
-
-        var comparison = windows ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        bool showHidden = prefix.StartsWith('.');
-        bool tilde = typed.StartsWith('~');
-        return [.. listing
-            .Where(p => FolderPath.Name(p) is var name && name.StartsWith(prefix, comparison) && (showHidden || !name.StartsWith('.')))
-            .Select(p => tilde && p.StartsWith(home, comparison) ? "~" + p[home.TrimEnd('/', '\\').Length..] : p)
-            .Take(60)];
-    }
-
-    private static List<string>? ListWindows(string parent)
-    {
-        try
-        {
-            return [.. new DirectoryInfo(parent).EnumerateDirectories()
-                .Where(d => !d.Attributes.HasFlag(FileAttributes.Hidden) && !d.Attributes.HasFlag(FileAttributes.System))
-                .Select(d => d.FullName)
-                .Order(StringComparer.OrdinalIgnoreCase)];
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException or ArgumentException)
-        {
-            return null;
-        }
-    }
-
-    /// <summary>The container's home, without starting a stopped container just to complete a path.</summary>
-    private async Task<string?> HomeOfRunningAsync(string container)
-    {
-        return _running.Contains(container) ? await Wslc.HomeAsync(container) : null;
     }
 
     private void ShowError(string message)
@@ -281,50 +220,19 @@ public sealed partial class ServerPopover : UserControl
         _starting = true;
         try
         {
-            var container = SelectedContainer;
-            var typed = FolderBox.Text.Trim();
-            if (typed.Length == 0) typed = "~";
-            if (container is null)
+            var host = Host;
+            if (!host.Id.IsWindows) Summary.Text = $"Looking in {host.Label}…";
+            var (folder, error) = await FolderCompletion.ResolveAsync(host, FolderBox.Text);
+            if (folder is null)
             {
-                var folder = Environment.ExpandEnvironmentVariables(FolderPath.ExpandHome(typed.Trim('"'), _home, windows: true));
-                if (!Path.IsPathFullyQualified(folder))
-                {
-                    ShowError("Give a full path, like C:\\src\\project, or one starting with ~.");
-                    return null;
-                }
-                folder = Path.GetFullPath(folder);
-                if (!Directory.Exists(folder))
-                {
-                    ShowError($"There is no folder {folder}.");
-                    return null;
-                }
-                return new ServerSpec(null, FolderPath.NormalizeWindows(folder));
-            }
-
-            if (!typed.StartsWith('/') && !typed.StartsWith('~'))
-            {
-                ShowError("Give a full container path, like /src/project, or one starting with ~.");
+                ShowError(error ?? "That folder won't do.");
                 return null;
             }
-            Summary.Text = $"Starting {container}…";
-            // The container has to run to look at its folders; the server would start it anyway.
-            await Wslc.EnsureRunningAsync(container);
-            _running.Add(container);
-            var home = await Wslc.HomeAsync(container);
-            if (typed.StartsWith('~') && home is null)
-            {
-                ShowError($"Couldn't find the home folder in {container}.");
-                return null;
-            }
-            var path = FolderPath.NormalizeUnix(FolderPath.ExpandHome(typed, home ?? "/", windows: false));
-            if (await Wslc.DirectoriesAsync(container, path) is null)
-            {
-                ShowError($"There is no folder {path} in {container}.");
-                return null;
-            }
-            return new ServerSpec(container, path);
+            // The settings' nvim goes with their host only.
+            var nvim = host.Id == _settings.DefaultServer.Host ? _settings.DefaultServer.Nvim : null;
+            return new ServerSpec(host.Id, folder, nvim);
         }
-        catch (Wslc.WslcException e)
+        catch (HostException e)
         {
             ShowError(e.Message);
             return null;

@@ -15,7 +15,7 @@ public class NvimIntegrationTests
 
         using var client = new NvimClient(new NvimClient.Options
         {
-            Executable = nvim,
+            Spec = new(HostId.Windows, "", nvim),
             Columns = 40,
             Rows = 10,
             ExtraArguments = ["--clean", "-n"],
@@ -100,10 +100,9 @@ public class NvimIntegrationTests
             // A :cd sends the new identity.
             using var client = new NvimClient(new NvimClient.Options
             {
-                Executable = nvim,
+                Spec = new(HostId.Windows, dir.FullName, nvim),
                 ExtraArguments = ["--clean", "-n"],
                 AllowOlderNvim = true,
-                WorkingDirectory = dir.FullName,
             });
             var changed = new TaskCompletionSource<ServerIdentity>();
             client.IdentityChanged += i => changed.TrySetResult(i);
@@ -200,10 +199,9 @@ public class NvimIntegrationTests
     {
         var client = new NvimClient(new NvimClient.Options
         {
-            Executable = nvim,
+            Spec = new(HostId.Windows, folder, nvim),
             ExtraArguments = ["--clean", "-n"],
             AllowOlderNvim = true,
-            WorkingDirectory = folder,
         });
         await client.StartAsync();
         return client;
@@ -213,10 +211,9 @@ public class NvimIntegrationTests
     {
         using var client = new NvimClient(new NvimClient.Options
         {
-            Executable = nvim,
+            Spec = new(HostId.Windows, folder, nvim),
             ExtraArguments = ["--clean", "-n"],
             AllowOlderNvim = true,
-            WorkingDirectory = folder,
         });
         await client.StartAsync();
         var identity = client.Identity;
@@ -263,7 +260,7 @@ public class NvimIntegrationTests
 
             using var client = new NvimClient(new NvimClient.Options
             {
-                Executable = nvim,
+                Spec = new(HostId.Windows, "", nvim),
                 ExtraArguments = ["--clean", "-n"],
                 AllowOlderNvim = true,
             });

@@ -3,8 +3,8 @@ using Neoplex.Core.MsgPack;
 namespace Neoplex.Core.Nvim;
 
 /// <summary>
-/// Where a server is working, as Lua/identity.lua reports it from inside nvim
-/// (docs/design/server-identity-and-restore.md). Paths use forward slashes,
+/// Where a server is working, as Lua/identity.lua reports it from inside nvim.
+/// Paths use forward slashes,
 /// in the server's own style.
 /// </summary>
 /// <param name="Cwd">The server's global cwd, not one window's :lcd.</param>
@@ -80,7 +80,7 @@ public sealed record ServerIdentity(
 public static class TabLabels
 {
     /// <summary>One tab's facts, for labelling.</summary>
-    /// <param name="Host">Where a server that isn't local runs (a container's name); null for a local one.</param>
+    /// <param name="Host">Where a server that isn't on Windows runs (a distro's name); null for a Windows one.</param>
     /// <param name="Name">The short name, usually <see cref="ServerIdentity.Name"/>.</param>
     public sealed record Tab(string? Host, string Name, string? Ref = null, int? Pid = null);
 

@@ -3,8 +3,8 @@ using Neoplex.Core.Rpc;
 
 namespace Neoplex.Core.Nvim;
 
-/// <summary>A server the switcher can attach to: a local nvim, or an SSH host.</summary>
-/// <param name="Address">What :connect takes: a pipe, host:port, or ssh://host.</param>
+/// <summary>A server the switcher can attach to: nvim on Windows or in a WSL distro, or an SSH host.</summary>
+/// <param name="Address">Written for any host: a pipe, host:port, wsl://distro/path, or ssh://host.</param>
 /// <param name="Active"><c>v:useractive</c>: nanoseconds since the epoch of the last key a UI sent, or 0 for none yet.</param>
 /// <param name="IsCurrent">The server this window is attached to.</param>
 /// <param name="Identity">Its cwd and repo, when a probe got an answer.</param>
@@ -12,46 +12,68 @@ public sealed record KnownServer(string Address, int? Pid = null, long Active = 
 {
     public bool IsSsh => Address.StartsWith("ssh://", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>Where it runs: a container's name, or null for this machine.</summary>
-    public string? Host => NvimAddress.Parse(Address) is NvimAddress.Wslc w ? w.Container : null;
+    /// <summary>Where it runs: Windows or a distro. Null for an SSH host.</summary>
+    public HostId? Host => IsSsh ? null : Hosts.For(Address).Id;
 
-    /// <summary>A short label: the pipe's name, or the SSH address.</summary>
+    /// <summary>A short label: the pipe's or socket's name, or the SSH address.</summary>
     public string Name => IsSsh ? Address : NvimAddress.Parse(Address).Name;
 }
 
 /// <summary>
-/// Finds the servers :connect would offer, for the switcher (open question 15).
-/// With a server attached, it asks that server (<c>serverlist({info = true})</c>
-/// probes its peers, and nvim knows the SSH hosts). Without one, it lists
-/// <c>\\.\pipe\</c> for nvim's pipes, probes each, and reads ~/.ssh/config.
+/// Finds the servers :connect would offer, on every host, for the switcher.
+/// Windows' pipes are scanned and probed; each running
+/// WSL distro lists its own sockets (a stopped distro isn't started for it);
+/// SSH hosts come from ~/.ssh/config. With a server attached, that server's
+/// own <c>serverlist({info = true})</c> is asked too.
 /// </summary>
 public static class ServerDiscovery
 {
-    /// <summary>The known servers, the current one first, then most recently active, then SSH hosts.</summary>
-    public static async Task<List<KnownServer>> ListAsync(NvimClient? client)
+    /// <summary>
+    /// The known servers on every host, the current one first, then most
+    /// recently active, then SSH hosts. <paramref name="client"/> is the
+    /// server this window shows, if any.
+    /// </summary>
+    public static async Task<List<KnownServer>> ListAsync(NvimClient? client, CancellationToken cancel = default)
     {
+        var windows = ScanAsync();
+        var distros = DistroServersAsync(cancel);
+        List<KnownServer> listed = [];
         if (client is not null)
         {
             try
             {
-                var request = client.Rpc.RequestAsync("nvim_exec_lua", LuaScripts.ServerList, MsgPackValue.EmptyArray)
-                    .WaitAsync(TimeSpan.FromSeconds(2));
-                // nvim.exe's serverlist only lists itself, so a local server's peers come from the pipe scan.
-                var scan = client.Info is { IsLocal: true } ? ScanAsync() : Task.FromResult(new List<KnownServer>());
-                var result = await request;
-                var listed = Parse(result[0] ?? MsgPackValue.EmptyArray, result[1] ?? MsgPackValue.EmptyArray);
-                // serverlist has no cwd, so the servers it names are probed too.
-                var probed = WithIdentities(listed);
-                return Merge(await probed, await scan);
+                var result = await client.Rpc.RequestAsync("nvim_exec_lua", LuaScripts.ServerList, MsgPackValue.EmptyArray)
+                    .WaitAsync(TimeSpan.FromSeconds(2), cancel);
+                listed = [.. Parse(result[0] ?? MsgPackValue.EmptyArray, result[1] ?? MsgPackValue.EmptyArray)
+                    .Select(s => s.IsSsh ? s : s with { Address = client.Qualify(s.Address) })];
             }
             catch (Exception e) when (e is RpcException or TimeoutException or InvalidOperationException) { }
         }
-        var servers = await ScanAsync();
+        // The hosts' own lists carry identities. The attached server adds which
+        // one is current, its SSH hosts, and servers no scan reaches.
+        var host = client?.Host.Id;
+        var pid = client?.Info?.Pid;
+        var current = listed.Where(s => s.IsCurrent).Select(s => s.Address).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var scanned = (await windows).Concat(await distros)
+            .Select(s => current.Contains(s.Address) || s.Pid == pid && pid is not null && s.Host == host ? s with { IsCurrent = true } : s)
+            .ToList();
+        var extras = await WithIdentities([.. listed.Where(s => !s.IsSsh
+            && !scanned.Any(x => x.Address.Equals(s.Address, StringComparison.OrdinalIgnoreCase) || x.Pid == s.Pid && s.Pid is not null && x.Host == s.Host))]);
+        var found = Merge([.. scanned, .. listed.Where(s => s.IsSsh)], extras);
+        if (found.Any(s => s.IsSsh)) return found;
         var config = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".ssh", "config");
         string text = "";
         try { text = File.ReadAllText(config); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-        servers.AddRange(SshHosts(text).Select(h => new KnownServer("ssh://" + h)));
-        return servers;
+        return [.. found, .. SshHosts(text).Select(h => new KnownServer("ssh://" + h))];
+    }
+
+    /// <summary>The servers in every running distro, asked at once. A distro that fails to answer adds none.</summary>
+    public static async Task<List<KnownServer>> DistroServersAsync(CancellationToken cancel = default)
+    {
+        if (!Hosts.WslInstalled) return [];
+        var running = await Hosts.DistrosAsync(running: true, cancel);
+        var lists = await Task.WhenAll(running.Select(d => d.DiscoverAsync(cancel)));
+        return [.. lists.SelectMany(l => l)];
     }
 
     /// <summary>Reads <c>serverlist({info = true})</c> and the SSH host list.</summary>
@@ -77,13 +99,23 @@ public static class ServerDiscovery
         return [.. Sorted(servers), .. hosts.Select(h => new KnownServer("ssh://" + h))];
     }
 
-    /// <summary>Adds scanned servers that nvim didn't list (by pid or address), keeping SSH hosts last.</summary>
+    /// <summary>
+    /// Adds scanned servers that nvim didn't list, keeping SSH hosts last. A
+    /// server is the same when its address is, or its pid on the same host is
+    /// (a Linux pid and a Windows pid can be equal).
+    /// </summary>
     public static List<KnownServer> Merge(List<KnownServer> listed, IEnumerable<KnownServer> scanned)
     {
         var servers = listed.Where(s => !s.IsSsh).ToList();
-        var pids = servers.Select(s => s.Pid).OfType<int>().ToHashSet();
+        var pids = servers.Where(s => s.Pid is not null).Select(s => (s.Host, s.Pid)).ToHashSet();
         var addresses = servers.Select(s => s.Address).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        servers.AddRange(scanned.Where(s => !(s.Pid is int p && pids.Contains(p)) && !addresses.Contains(s.Address)));
+        foreach (var s in scanned)
+        {
+            if (s.Pid is not null && pids.Contains((s.Host, s.Pid)) || addresses.Contains(s.Address)) continue;
+            servers.Add(s);
+            addresses.Add(s.Address);
+            if (s.Pid is not null) pids.Add((s.Host, s.Pid));
+        }
         return [.. Sorted(servers), .. listed.Where(s => s.IsSsh)];
     }
 
@@ -114,7 +146,11 @@ public static class ServerDiscovery
         return hosts;
     }
 
-    /// <summary>nvim.exe's default addresses: pipes named nvim.&lt;pid&gt;.&lt;n&gt;, written as nvim prints them.</summary>
+    /// <summary>
+    /// nvim.exe's default addresses: pipes named nvim.&lt;pid&gt;.&lt;n&gt;,
+    /// written as nvim prints them. Neoplex's bridge pipes (<c>neoplex.wsl.…</c>)
+    /// don't match: they are WSL servers, listed by their distro.
+    /// </summary>
     public static List<string> PipeCandidates()
     {
         if (!OperatingSystem.IsWindows()) return [];
@@ -154,7 +190,7 @@ public static class ServerDiscovery
                 var probed = await ProbeAsync(s.Address, timeout ?? TimeSpan.FromSeconds(1));
                 return probed?.Identity is { } identity ? s with { Identity = identity } : s;
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Net.Sockets.SocketException or InvalidOperationException)
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Net.Sockets.SocketException or InvalidOperationException or HostException)
             {
                 return s;
             }

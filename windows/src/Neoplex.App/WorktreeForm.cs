@@ -7,8 +7,7 @@ namespace Neoplex.App;
 
 /// <summary>
 /// The New worktree (git) or New workspace (jj) form: a name, the base
-/// revision, the folder, and the exact command it will run
-/// (docs/design/server-identity-and-restore.md, The New worktree dialog).
+/// revision, the folder, and the exact command it will run.
 /// </summary>
 public sealed partial class WorktreeForm : StackPanel
 {

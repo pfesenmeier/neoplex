@@ -3,6 +3,7 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
 using Neoplex.Core.Input;
 using Neoplex.Core.Nvim;
 using Windows.Graphics;
@@ -10,7 +11,7 @@ using Windows.Graphics;
 namespace Neoplex.App;
 
 /// <summary>
-/// One window over Mica, showing one of its servers (docs/windows.md, WQ22),
+/// One window over Mica, showing one of its servers,
 /// each an <see cref="EditorView"/> on its own nvim session. The title bar
 /// holds the menu button, which lists the servers and starts or connects to
 /// one; the shown server's name, which opens its menu; and its buffers as tabs.
@@ -61,6 +62,7 @@ public sealed partial class MainWindow : Window
 
         MenuButton.Click += (_, _) => TogglePicker();
         SetUpPicker();
+        SetUpSettings();
         ServerButton.Click += (_, _) => { if (Selected is { } view) ShowTabMenu(view, ServerButton, null); };
 
         Activated += (_, e) =>
@@ -84,6 +86,7 @@ public sealed partial class MainWindow : Window
             foreach (var view in Views.ToList()) view.Dispose();
         };
 
+        LoadDistros();
         AddTab(args);
     }
 
@@ -191,7 +194,7 @@ public sealed partial class MainWindow : Window
         }
         if (_views.Any(v => v != view && SameServer(v.Address, oldAddress))) return;
         Log.Write($"reopening {oldAddress} in the background");
-        AddTab(_args with { Server = oldAddress, Container = null, Files = [], OwnsServer = owned, QuietIfGone = true },
+        AddTab(_args.ForDefaultServer() with { Server = oldAddress, OwnsServer = owned, QuietIfGone = true },
             (Math.Min(index, _views.Count), view.CurrentGridSize));
     }
 
@@ -205,7 +208,7 @@ public sealed partial class MainWindow : Window
     /// <summary>
     /// The window follows the shown server: its name in the title, the
     /// surface and selected buffer tab in nvim's background, and light or
-    /// dark chrome from how light that background is (docs/windows.md, Theme).
+    /// dark chrome from how light that background is.
     /// </summary>
     private void ApplyLook(EditorView view)
     {
@@ -273,8 +276,60 @@ public sealed partial class MainWindow : Window
     /// <summary>Counts opens of the picker, so a slow server listing from an earlier open is dropped.</summary>
     private int _pickerOpens;
 
+    private readonly Windows.UI.ViewManagement.UISettings _menuSettings = new();
+    private Storyboard? _menuFade;
+
+    // SplitView slides the pane. Crossfade its contents without resizing the editor.
+    private void UpdateMenu(bool open)
+    {
+        var incoming = open ? ExpandedMenu : IconRail;
+        var outgoing = open ? IconRail : ExpandedMenu;
+        double from = incoming.Visibility == Visibility.Visible ? incoming.Opacity : 0;
+        double toFade = outgoing.Opacity;
+        double offset = ExpandedMenu.Visibility == Visibility.Visible ? MenuOffset.X : -20;
+        _menuFade?.Stop();
+        _menuFade = null;
+        incoming.Visibility = Visibility.Visible;
+        incoming.IsHitTestVisible = true;
+        outgoing.IsHitTestVisible = false;
+        if (!_menuSettings.AnimationsEnabled)
+        {
+            outgoing.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var fade = _menuFade = new Storyboard();
+        Animate(incoming, "Opacity", from, 1);
+        Animate(outgoing, "Opacity", toFade, 0);
+        Animate(MenuOffset, "X", offset, open ? 0 : -20);
+        fade.Completed += (_, _) =>
+        {
+            if (_menuFade != fade) return;
+            outgoing.Visibility = Visibility.Collapsed;
+            fade.Stop();
+            _menuFade = null;
+        };
+        fade.Begin();
+
+        void Animate(DependencyObject target, string property, double start, double end)
+        {
+            var animation = new DoubleAnimation
+            {
+                From = start, To = end,
+                Duration = new Duration(TimeSpan.FromMilliseconds(open ? 240 : 180)),
+                EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseIn },
+            };
+            Storyboard.SetTarget(animation, target);
+            Storyboard.SetTargetProperty(animation, property);
+            fade.Children.Add(animation);
+        }
+    }
+
     private void SetUpPicker()
     {
+        ServersButton.Click += (_, _) => TogglePicker();
+        PickerPane.RegisterPropertyChangedCallback(SplitView.IsPaneOpenProperty,
+            (_, _) => UpdateMenu(PickerPane.IsPaneOpen));
         Picker.CloseRequested += () => PickerPane.IsPaneOpen = false;
         PickerPane.PaneOpened += (_, _) => Picker.FocusQuery();
         // Back to nvim, unless a row opened the Create… dialog.
@@ -294,10 +349,12 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>
-    /// The picker's rows: the window's servers, to show one; start nvim here
-    /// or in the container; the Create… form; recent servers to start again;
-    /// then running servers to connect to, which come in once they're found.
-    /// A server already connected is shown instead of connected twice.
+    /// The picker's rows, grouped by where each server lives: Windows, each
+    /// WSL distro, then Remote. In each group: the
+    /// window's servers there, to show one; New nvim; recent folders to start
+    /// again; then running servers to connect to, which come in once found.
+    /// Create… sits above the groups. A server already connected is shown
+    /// instead of connected twice.
     /// </summary>
     private async void ShowPicker()
     {
@@ -317,49 +374,97 @@ public sealed partial class MainWindow : Window
         catch (Exception e)
         {
             Log.Write("listing servers failed: " + e.Message);
-            if (open == _pickerOpens) Picker.SetItems(fixedRows, "Couldn't list running servers");
+            if (open == _pickerOpens) Picker.AddServers([], "Couldn't list running servers");
             return;
         }
         if (open != _pickerOpens || !PickerPane.IsPaneOpen) return;
         var running = RunningRows(servers).ToList();
-        Picker.SetItems([.. fixedRows, .. running], running.Count == 0 ? "No other running servers" : "");
+        Picker.AddServers(running, running.Count(r => r.Enabled) == 0 ? "No other running servers" : "");
+    }
+
+    /// <summary>The installed WSL distros, listed once per window in the background; empty until then or without WSL.</summary>
+    private List<HostId> _distros = [];
+
+    private async void LoadDistros()
+    {
+        try { _distros = [.. (await Hosts.DistrosAsync()).Select(d => d.Id)]; }
+        catch (Exception e) { Log.Write("listing distros failed: " + e.Message); }
+    }
+
+    private const string RemoteGroup = "Remote";
+
+    /// <summary>The picker heading for a host.</summary>
+    private static string GroupOf(HostId host) => host.IsWindows ? "Windows" : $"WSL · {host.Label}";
+
+    /// <summary>
+    /// The heading for a server by its address: Remote for SSH and for TCP to
+    /// another machine, else its host's.
+    /// </summary>
+    private static string GroupOf(string? address)
+    {
+        if (address is null) return GroupOf(HostId.Windows);
+        return NvimAddress.Parse(address) switch
+        {
+            NvimAddress.Ssh => RemoteGroup,
+            NvimAddress.Tcp { Host: not ("127.0.0.1" or "localhost" or "::1") } => RemoteGroup,
+            var parsed => GroupOf(Hosts.For(parsed).Id),
+        };
     }
 
     private List<PickerItem> PickerRows(RecentServers recent)
     {
-        var rows = new List<PickerItem>();
-        foreach (var view in _views)
-            rows.Add(new PickerItem(LabelOf(view), view == Selected ? "shown" : "open", () => Select(view), view.ToolTip));
-        rows.Add(new PickerItem("New nvim", "Windows", () => AddTab(_args with { Server = null, Container = null, Folder = null, Files = [] })));
-        if (Wslc.Executable is not null)
+        var settings = Neoplex.Core.AppSettings.Load();
+        var defaultHost = settings.DefaultServer.Host;
+        // Windows first, the default host's group next, then the other distros by name.
+        var hosts = new List<HostId> { HostId.Windows };
+        foreach (var h in new[] { defaultHost }.Concat(_distros)
+                     .Concat(recent.Items.Select(r => r.Host))
+                     .Concat(_views.Select(v => v.HostId).OfType<HostId>()))
+            if (!hosts.Contains(h)) hosts.Add(h);
+
+        var rows = new List<PickerItem>
         {
-            var container = _args.Container ?? Wslc.DefaultContainer;
-            rows.Add(new PickerItem($"New nvim in {container}", "WSL", () => AddTab(_args with { Server = null, Container = container, Folder = null, Files = [] })));
+            new("Create…", "pick where and a folder", () => ShowCreateForm(recent)),
+        };
+        foreach (var host in hosts)
+        {
+            var group = GroupOf(host);
+            foreach (var view in _views.Where(v => v.HostId == host && GroupOf(v.Address) == group))
+                rows.Add(new PickerItem(LabelOf(view), view == Selected ? "shown" : "open", () => Select(view), view.ToolTip, group));
+            var target = host;
+            rows.Add(new PickerItem("New nvim", host == defaultHost ? "new · default" : "new",
+                () => AddTab(_args.ForDefaultServer() with { Host = target }), Group: group));
+            foreach (var spec in recent.Items.Where(r => r.Host == host).Take(5))
+                rows.Add(new PickerItem(spec.Folder, "recent", () => StartServer(recent, spec), Group: group));
         }
-        rows.Add(new PickerItem("Create…", "pick a folder", () => ShowCreateForm(recent)));
-        foreach (var spec in recent.Items.Take(10))
-            rows.Add(new PickerItem(spec.Folder, "recent · " + (spec.Container ?? "Windows"), () => StartServer(recent, spec)));
+        foreach (var view in _views.Where(v => GroupOf(v.Address) == RemoteGroup))
+            rows.Add(new PickerItem(LabelOf(view), view == Selected ? "shown" : "open", () => Select(view), view.ToolTip, RemoteGroup));
         return rows;
     }
 
     /// <summary>
     /// Running servers this window isn't connected to, a repo's under its
-    /// name. SSH hosts are left out: nvim.exe can't :connect ssh:// yet.
+    /// name, each in its host's group. SSH hosts are listed under Remote but
+    /// can't be picked: nvim.exe can't :connect ssh:// yet.
     /// </summary>
     private IEnumerable<PickerItem> RunningRows(List<KnownServer> servers)
     {
         foreach (var server in servers)
         {
-            if (server.IsSsh || Views.Any(v => SameServer(v.Address, server.Address))) continue;
+            if (server.IsSsh)
+            {
+                yield return new PickerItem(server.Address, "SSH · not yet", () => { }, "Neoplex can't reach SSH servers yet", RemoteGroup, Enabled: false);
+                continue;
+            }
+            if (Views.Any(v => SameServer(v.Address, server.Address))) continue;
             var text = server.Identity is { Repo: { } repo } identity
                 ? $"{repo} · {ServerMenu.InRepoText(identity)}"
                 : server.Identity?.Name ?? server.Name;
-            var host = server.Host ?? "local";
-            var detail = server.Pid is int pid ? $"{host} · pid {pid}" : host;
+            var detail = server.Pid is int pid ? $"running · pid {pid}" : "running";
             var tip = server.Identity?.Details().ToList() ?? [];
             tip.Add(server.Address);
             var address = server.Address;
-            yield return new PickerItem(text, detail, () => Connect(address), string.Join("\n", tip));
+            yield return new PickerItem(text, detail, () => Connect(address), string.Join("\n", tip), GroupOf(address));
         }
     }
 
@@ -371,16 +476,16 @@ public sealed partial class MainWindow : Window
             return;
         }
         Log.Write("new server: connect " + address);
-        AddTab(_args with { Server = address, Container = null, Folder = null, Files = [] });
+        AddTab(_args.ForDefaultServer() with { Server = address });
     }
 
     /// <summary>Starts a server at <paramref name="spec"/>, last or right after <paramref name="after"/>, and keeps it in Recent.</summary>
     private void StartServer(RecentServers recent, ServerSpec spec, EditorView? after = null)
     {
         recent.Add(spec);
-        Log.Write($"new server: start in {spec.Container ?? "Windows"} at {spec.Folder}");
+        Log.Write($"new server: start in {spec.Host} at {spec.Folder}");
         int? at = after is not null && _views.IndexOf(after) is >= 0 and var i ? i + 1 : null;
-        AddTab(_args with { Server = null, Container = spec.Container, Folder = spec.Folder, Files = [] }, at: at);
+        AddTab(_args.ForDefaultServer() with { Host = spec.Host, Folder = spec.Folder, Nvim = spec.Nvim ?? _args.Nvim }, at: at);
     }
 
     /// <summary>
@@ -394,7 +499,7 @@ public sealed partial class MainWindow : Window
         _createOpen = true;
         try
         {
-            var form = new ServerPopover(recent, AppWindow.Id, _args.Container);
+            var form = new ServerPopover(recent, AppWindow.Id);
             var dialog = new ContentDialog
             {
                 XamlRoot = Root.XamlRoot,
@@ -435,6 +540,30 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    // MARK: Settings
+
+    private void SetUpSettings()
+    {
+        RailSettingsButton.Click += (_, _) => ShowSettings();
+        SettingsButton.Click += (_, _) => ShowSettings();
+        SettingsView.CloseRequested += HideSettings;
+    }
+
+    /// <summary>The settings page, over the editing surface, with the title bar left as it is.</summary>
+    private void ShowSettings()
+    {
+        PickerPane.IsPaneOpen = false;
+        SettingsView.RequestedTheme = Root.RequestedTheme;
+        SettingsView.Load();
+        SettingsView.Visibility = Visibility.Visible;
+    }
+
+    private void HideSettings()
+    {
+        SettingsView.Visibility = Visibility.Collapsed;
+        Selected?.FocusInput();
+    }
+
     // MARK: App shortcuts
 
     /// <summary>
@@ -445,6 +574,7 @@ public sealed partial class MainWindow : Window
     {
         _chromeHidden = !_chromeHidden;
         TitleArea.Visibility = _chromeHidden ? Visibility.Collapsed : Visibility.Visible;
+        PickerPane.DisplayMode = _chromeHidden ? SplitViewDisplayMode.Overlay : SplitViewDisplayMode.CompactOverlay;
         Surface.CornerRadius = _chromeHidden ? new CornerRadius(0) : new CornerRadius(8, 8, 0, 0);
         if (AppWindow.Presenter is OverlappedPresenter presenter) presenter.SetBorderAndTitleBar(true, !_chromeHidden);
         Selected?.FocusInput();
@@ -455,7 +585,7 @@ public sealed partial class MainWindow : Window
         switch (command)
         {
             case AppCommand.NewWindow:
-                new MainWindow(_args with { Files = [], Server = null }).Activate();
+                new MainWindow(_args.ForDefaultServer() with { Host = _args.Host, Folder = _args.Folder }).Activate();
                 break;
             case AppCommand.CloseWindow:
                 if (Views.Any(v => v.IsLive)) RequestCloseAll();
@@ -471,10 +601,13 @@ public sealed partial class MainWindow : Window
             case AppCommand.ToggleChrome:
                 ToggleChrome();
                 break;
+            case AppCommand.Settings:
+                ShowSettings();
+                break;
             case AppCommand.System:
                 break;
             default:
-                // Text size (W6) and settings (W8) come later.
+                // Text size (W6) comes later.
                 Log.Write($"app shortcut {command} does nothing yet");
                 break;
         }

@@ -206,7 +206,7 @@ public class NvimSessionTests
         using var h = new Harness();
         await h.Session.StartAsync();
         var address = h.Session.Current!.Address!;
-        var listed = await ServerDiscovery.ListAsync(h.Session.Current);
+        var listed = await ServerDiscovery.ListAsync(h.Session.Current, TestContext.Current.CancellationToken);
         Assert.Equal(address, listed[0].Address);
         Assert.True(listed[0].IsCurrent);
 

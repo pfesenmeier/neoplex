@@ -249,7 +249,7 @@ public sealed partial class EditorView : UserControl, IDisposable
             // Relative ones are made full first, since nvim in WSL starts in another folder.
             Files = _args.Server is not null ? Array.Empty<string>()
                 : _spec.Host.IsWindows ? _args.Files
-                : [.. _args.Files.Select(f => f.StartsWith('/') || f.StartsWith('~') ? f : Path.GetFullPath(f))],
+                : _args.Files.Select(f => f.StartsWith('/') || f.StartsWith('~') ? f : Path.GetFullPath(f)).ToArray(),
             Columns = cols,
             Rows = rows,
             AllowOlderNvim = _args.AllowOldNvim,

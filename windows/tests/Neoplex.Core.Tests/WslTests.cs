@@ -114,21 +114,21 @@ public class WslTests
         var distro = await RequireDistroAsync();
         // An embedded nvim in the distro, as a new server starts there.
         using var child = WslChild(distro);
-        await child.StartAsync().WaitAsync(TimeSpan.FromSeconds(60));
+        await child.StartAsync().WaitAsync(TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
         Assert.True(child.Info!.InWsl);
         var address = child.Address!;
         Assert.StartsWith($"wsl://{distro}/", address);
         Assert.Equal("linux", (await child.Rpc.RequestAsync("nvim_exec_lua", "return vim.uv.os_uname().sysname:lower()", MsgPackValue.EmptyArray)).StringValue);
 
         // Discovery without a server finds it beside Windows' servers, with its identity.
-        var servers = await ServerDiscovery.ListAsync(null);
+        var servers = await ServerDiscovery.ListAsync(null, TestContext.Current.CancellationToken);
         var found = Assert.Single(servers, s => s.Address == address);
         Assert.NotNull(found.Identity);
         Assert.Equal(HostId.Wsl(distro), found.Host);
 
         // And its address is reached through the relay.
         using var second = new NvimClient(new NvimClient.Options { Server = address, ConnectRetry = TimeSpan.FromSeconds(5) });
-        await second.StartAsync().WaitAsync(TimeSpan.FromSeconds(30));
+        await second.StartAsync().WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
         Assert.Equal(child.Info.Pid, second.Info!.Pid);
     }
 
@@ -138,7 +138,7 @@ public class WslTests
         var distro = await RequireDistroAsync();
         NvimSessionTests.SkipWithoutNvim();
         using var child = WslChild(distro);
-        await child.StartAsync().WaitAsync(TimeSpan.FromSeconds(60));
+        await child.StartAsync().WaitAsync(TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
         var address = child.Address!;
 
         using var h = new NvimSessionTests.Harness();
@@ -164,14 +164,14 @@ public class WslTests
         var pipe = windows.Session.Current!.Address!;
 
         using var h = new NvimSessionTests.Harness(host: HostId.Wsl(distro));
-        await h.Session.StartAsync().WaitAsync(TimeSpan.FromSeconds(60));
+        await h.Session.StartAsync().WaitAsync(TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
         h.WaitForModel(m => m.Grids.ContainsKey(1), "the WSL server's frame");
 
         // The distro's bridge makes the socket on request.
         string? socket = null;
         var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(30);
         while (DateTime.UtcNow < deadline && (socket = HostBridges.Shared.ReachableFrom(HostId.Wsl(distro), pipe)) is null)
-            await Task.Delay(200);
+            await Task.Delay(200, TestContext.Current.CancellationToken);
         Assert.NotNull(socket);
         Assert.Contains(WslSocketBridge.Folder, socket);
 

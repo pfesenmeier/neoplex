@@ -20,7 +20,7 @@ internal static class ScrollRecorder
 
         using var client = new NvimClient(new NvimClient.Options
         {
-            Executable = nvim,
+            Spec = new ServerSpec(HostId.Windows, "", nvim),
             Files = [file],
             Columns = 200,
             Rows = 60,

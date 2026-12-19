@@ -73,7 +73,7 @@ public sealed partial class ServerPopover : UserControl
 
     private char Separator => IsWindows ? '\\' : '/';
 
-    private void FillDestinations(IEnumerable<HostId> hosts)
+    private void FillDestinations(HostId[] hosts)
     {
         Destination.Items.Clear();
         foreach (var host in hosts.Distinct())

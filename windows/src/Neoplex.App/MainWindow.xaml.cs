@@ -271,7 +271,7 @@ public sealed partial class MainWindow : Window
 
     // MARK: The server picker
 
-    /// <summary>The Create… dialog is open.</summary>
+    /// <summary>The Open folder… dialog is open.</summary>
     private bool _createOpen;
     /// <summary>Counts opens of the picker, so a slow server listing from an earlier open is dropped.</summary>
     private int _pickerOpens;
@@ -316,8 +316,8 @@ public sealed partial class MainWindow : Window
             var animation = new DoubleAnimation
             {
                 From = start, To = end,
-                Duration = new Duration(TimeSpan.FromMilliseconds(open ? 240 : 180)),
-                EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseIn },
+                Duration = new Duration(TimeSpan.FromMilliseconds(open ? 100 : 80)),
+                EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut },
             };
             Storyboard.SetTarget(animation, target);
             Storyboard.SetTargetProperty(animation, property);
@@ -332,7 +332,7 @@ public sealed partial class MainWindow : Window
             (_, _) => UpdateMenu(PickerPane.IsPaneOpen));
         Picker.CloseRequested += () => PickerPane.IsPaneOpen = false;
         PickerPane.PaneOpened += (_, _) => Picker.FocusQuery();
-        // Back to nvim, unless a row opened the Create… dialog.
+        // Back to nvim, unless a row opened the Open folder… dialog.
         PickerPane.PaneClosed += (_, _) => { if (!_createOpen) Selected?.FocusInput(); };
     }
 
@@ -348,14 +348,7 @@ public sealed partial class MainWindow : Window
         ShowPicker();
     }
 
-    /// <summary>
-    /// The picker's rows, grouped by where each server lives: Windows, each
-    /// WSL distro, then Remote. In each group: the
-    /// window's servers there, to show one; New nvim; recent folders to start
-    /// again; then running servers to connect to, which come in once found.
-    /// Create… sits above the groups. A server already connected is shown
-    /// instead of connected twice.
-    /// </summary>
+    /// <summary>Show local choices immediately and append discovered servers in the background.</summary>
     private async void ShowPicker()
     {
         int open = ++_pickerOpens;
@@ -369,7 +362,8 @@ public sealed partial class MainWindow : Window
         List<KnownServer> servers;
         try
         {
-            servers = await ServerDiscovery.ListAsync(Selected?.CurrentClient);
+            var client = Selected?.CurrentClient;
+            servers = await Task.Run(() => ServerDiscovery.ListAsync(client));
         }
         catch (Exception e)
         {
@@ -379,7 +373,7 @@ public sealed partial class MainWindow : Window
         }
         if (open != _pickerOpens || !PickerPane.IsPaneOpen) return;
         var running = RunningRows(servers).ToList();
-        Picker.AddServers(running, running.Count(r => r.Enabled) == 0 ? "No other running servers" : "");
+        Picker.AddServers(running, "");
     }
 
     /// <summary>The installed WSL distros, listed once per window in the background; empty until then or without WSL.</summary>
@@ -422,23 +416,22 @@ public sealed partial class MainWindow : Window
                      .Concat(_views.Select(v => v.HostId).OfType<HostId>()))
             if (!hosts.Contains(h)) hosts.Add(h);
 
-        var rows = new List<PickerItem>
-        {
-            new("Create…", "pick where and a folder", () => ShowCreateForm(recent)),
-        };
+        var rows = new List<PickerItem>();
+        foreach (var view in _views)
+            rows.Add(new PickerItem(LabelOf(view), view == Selected ? "Current" : view.RemoteHost is null ? view.Host : "",
+                () => Select(view), view.ToolTip, "Open", Host: GroupOf(view.Address) == RemoteGroup ? null : view.HostId));
+
         foreach (var host in hosts)
         {
-            var group = GroupOf(host);
-            foreach (var view in _views.Where(v => v.HostId == host && GroupOf(v.Address) == group))
-                rows.Add(new PickerItem(LabelOf(view), view == Selected ? "shown" : "open", () => Select(view), view.ToolTip, group));
-            var target = host;
-            rows.Add(new PickerItem("New nvim", host == defaultHost ? "new · default" : "new",
-                () => AddTab(_args.ForDefaultServer() with { Host = target }), Group: group));
-            foreach (var spec in recent.Items.Where(r => r.Host == host).Take(5))
-                rows.Add(new PickerItem(spec.Folder, "recent", () => StartServer(recent, spec), Group: group));
+            foreach (var spec in recent.Items.Where(r => r.Host == host &&
+                         !_views.Any(v => GroupOf(v.Address) != RemoteGroup && v.MatchesWorkspace(r))).Take(5))
+                rows.Add(new PickerItem(spec.Folder, host.Label, () => StartServer(recent, spec), spec.Folder, "Recent", Host: host));
         }
-        foreach (var view in _views.Where(v => GroupOf(v.Address) == RemoteGroup))
-            rows.Add(new PickerItem(LabelOf(view), view == Selected ? "shown" : "open", () => Select(view), view.ToolTip, RemoteGroup));
+
+        rows.Add(new PickerItem("Open folder…", "", () => ShowCreateForm(recent), Group: "Start"));
+        foreach (var host in hosts)
+            rows.Add(new PickerItem($"New session on {host.Label}", host == defaultHost ? "Default" : "",
+                () => AddTab(_args.ForDefaultServer() with { Host = host }), Group: "Start", Host: host));
         return rows;
     }
 
@@ -456,15 +449,16 @@ public sealed partial class MainWindow : Window
                 yield return new PickerItem(server.Address, "SSH · not yet", () => { }, "Neoplex can't reach SSH servers yet", RemoteGroup, Enabled: false);
                 continue;
             }
-            if (Views.Any(v => SameServer(v.Address, server.Address))) continue;
+            if (server.Identity?.IsHelper == true || Views.Any(v => SameServer(v.Address, server.Address))) continue;
             var text = server.Identity is { Repo: { } repo } identity
                 ? $"{repo} · {ServerMenu.InRepoText(identity)}"
                 : server.Identity?.Name ?? server.Name;
-            var detail = server.Pid is int pid ? $"running · pid {pid}" : "running";
+            var detail = server.Pid is int pid ? $"PID {pid}" : "";
             var tip = server.Identity?.Details().ToList() ?? [];
             tip.Add(server.Address);
             var address = server.Address;
-            yield return new PickerItem(text, detail, () => Connect(address), string.Join("\n", tip), GroupOf(address));
+            var group = GroupOf(address);
+            yield return new PickerItem(text, detail, () => Connect(address), string.Join("\n", tip), $"Running · {group}", Host: group == RemoteGroup ? null : server.Host);
         }
     }
 
@@ -489,7 +483,7 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>
-    /// Create…: a dialog, centered over the dimmed window, to pick where nvim
+    /// Open folder…: a dialog, centered over the dimmed window, to pick where nvim
     /// runs and in which folder (see <see cref="ServerPopover"/>). Start checks
     /// the folder first and keeps the dialog open with the reason if it's wrong.
     /// </summary>

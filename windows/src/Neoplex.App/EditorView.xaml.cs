@@ -169,6 +169,11 @@ public sealed partial class EditorView : UserControl, IDisposable
     /// <summary>The server's cwd and repo, once attached.</summary>
     public ServerIdentity? Identity => _session?.Current?.Identity;
 
+    public bool MatchesWorkspace(ServerSpec spec) =>
+        HostId is { } host && (Identity is { } identity
+            ? spec.MatchesWorkspace(host, identity)
+            : IsStarting && _args.Server is null && spec.SameAs(_spec));
+
     /// <summary>The server's pid, once attached.</summary>
     public int? Pid => _session?.Current?.Info?.Pid;
 

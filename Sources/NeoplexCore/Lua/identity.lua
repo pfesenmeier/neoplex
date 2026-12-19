@@ -98,6 +98,7 @@ local function identity()
   local cwd = real(vim.fn.getcwd(-1, -1))
   local info = {
     pid = vim.fn.getpid(),
+    helper = vim.g.neoplex_helper,
     active = vim.v.useractive,
     cwd = cwd,
     home = fs.normalize(uv.os_homedir() or ''),

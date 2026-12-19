@@ -29,6 +29,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Content Include="Assets\*.svg" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="..\Neoplex.Core\Neoplex.Core.csproj" />
   </ItemGroup>
 

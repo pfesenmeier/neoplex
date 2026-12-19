@@ -6,6 +6,18 @@ namespace Neoplex.Core.Tests;
 public class ServerSpecTests
 {
     [Fact]
+    public void RecentFoldersMatchTheCurrentDirectoryOnlyOnTheSameHost()
+    {
+        var windows = new ServerSpec(HostId.Windows, @"C:\Users\me\Docs\");
+        Assert.True(windows.MatchesWorkspace(HostId.Windows, new ServerIdentity("c:/users/me/docs")));
+        var linux = new ServerSpec(HostId.Wsl("Ubuntu"), "~/src");
+        var current = new ServerIdentity("/home/dev/src", "/home/dev");
+        Assert.True(linux.MatchesWorkspace(linux.Host, current));
+        Assert.False(linux.MatchesWorkspace(HostId.Wsl("Debian"), current));
+        Assert.False(linux.MatchesWorkspace(linux.Host, current with { Cwd = "/home/dev/Src" }));
+    }
+
+    [Fact]
     public void ExpandsHomeOnlyForTildeAlone()
     {
         Assert.Equal("/home/dev", FolderPath.ExpandHome("~", "/home/dev", windows: false));

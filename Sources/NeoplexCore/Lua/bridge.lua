@@ -23,6 +23,8 @@
 -- When stdin closes (Neoplex quit or let go) every socket is removed and the
 -- bridge exits.
 
+-- Discovery should not offer this transport process as an editor.
+vim.g.neoplex_helper = true
 local uv = vim.uv
 local nvim_exe, relay = ...
 

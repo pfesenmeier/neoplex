@@ -24,13 +24,16 @@ public sealed record ServerIdentity(
     string? Ref = null,
     string? Main = null)
 {
+    public bool IsHelper { get; init; }
+
     /// <summary>Reads the map identity.lua returns; null when it has no cwd.</summary>
     public static ServerIdentity? Parse(MsgPackValue value)
     {
         if (value["cwd"]?.StringValue is not { Length: > 0 } cwd) return null;
         static string? Text(MsgPackValue? v) => v?.StringValue is { Length: > 0 } s ? s : null;
         return new ServerIdentity(cwd, Text(value["home"]), Text(value["root"]), Text(value["vcs"]),
-            Text(value["repo"]), Text(value["worktree"]), Text(value["ref"]), Text(value["main"]));
+            Text(value["repo"]), Text(value["worktree"]), Text(value["ref"]), Text(value["main"]))
+            { IsHelper = value["helper"]?.BoolValue == true };
     }
 
     /// <summary>

@@ -16,6 +16,14 @@ namespace Neoplex.Core.Nvim;
 /// <param name="Nvim">The nvim binary to run; null lets the host find it.</param>
 public sealed record ServerSpec(HostId Host, string Folder, string? Nvim = null)
 {
+    /// <summary>Compare a recent folder with a live server's cwd in its own home directory.</summary>
+    public bool MatchesWorkspace(HostId host, ServerIdentity identity)
+    {
+        var folder = identity.Home is { Length: > 0 } home
+            ? FolderPath.ExpandHome(Folder, home, Host.IsWindows) : Folder;
+        return (this with { Folder = folder }).SameAs(new ServerSpec(host, identity.Cwd));
+    }
+
     /// <summary>Same host and folder. Windows paths ignore case and slash direction; Linux paths are compared as they are.</summary>
     public bool SameAs(ServerSpec other) =>
         Host == other.Host

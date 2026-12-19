@@ -16,6 +16,8 @@
 -- 3 if the address still accepts connections (the server is alive, it
 -- detached this client) and 0 if not. When stdin closes it exits 0.
 
+-- Discovery should not offer this transport process as an editor.
+vim.g.neoplex_helper = true
 local uv = vim.uv
 local address, retry_ms
 if select('#', ...) > 0 then

@@ -2,6 +2,8 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
+using Neoplex.Core.Nvim;
 using Fuzzy = Neoplex.Core.Model.Fuzzy;
 using Grid = Microsoft.UI.Xaml.Controls.Grid;
 using Windows.System;
@@ -12,9 +14,10 @@ namespace Neoplex.App;
 /// <param name="Text">What the row says, and most of what typing matches.</param>
 /// <param name="Detail">Dimmed on the right: what kind of row it is (open, running, recent…).</param>
 /// <param name="Run">What Enter or a click does. The picker has closed by then.</param>
-/// <param name="Group">The heading it sits under: where the server lives ("Windows", "WSL · Ubuntu", "Remote"). Null for rows above every group.</param>
+/// <param name="Group">Section heading for related workspaces or actions.</param>
 /// <param name="Enabled">False for a row that is shown but can't be run yet; it is dimmed and skipped by the selection.</param>
-public sealed record PickerItem(string Text, string Detail, Action Run, string? ToolTip = null, string? Group = null, bool Enabled = true);
+/// <param name="Host">Local host for the platform icon, if known.</param>
+public sealed record PickerItem(string Text, string Detail, Action Run, string? ToolTip = null, string? Group = null, bool Enabled = true, HostId? Host = null);
 
 /// <summary>
 /// The server picker, in the pane that slides in over the editor. It works
@@ -30,7 +33,7 @@ public sealed partial class ServerPicker : Grid
 
     private readonly TextBox _query = new()
     {
-        PlaceholderText = "Servers",
+        PlaceholderText = "Find a workspace",
         Margin = new Thickness(12, 12, 12, 8),
     };
     private readonly ListView _list = new()
@@ -66,13 +69,14 @@ public sealed partial class ServerPicker : Grid
         Children.Add(_list);
         SetRow(_status, 2);
         Children.Add(_status);
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_query, "Find a server");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_query, "Find a workspace");
 
         _query.TextChanged += (_, _) => Refilter();
         _query.PreviewKeyDown += OnQueryKeyDown;
         _list.ItemClick += (_, e) =>
         {
-            if (e.ClickedItem is ListViewItem { Tag: PickerItem { Enabled: true } item }) Run(item);
+            // WinUI can report the content grid instead of its ListViewItem container.
+            if (e.ClickedItem is FrameworkElement { Tag: PickerItem { Enabled: true } item }) Run(item);
         };
     }
 
@@ -85,24 +89,14 @@ public sealed partial class ServerPicker : Grid
         SetStatus(status);
     }
 
-    /// <summary>
-    /// Discovery adds rows, usually into the groups already shown. The
-    /// selected row stays selected.
-    /// </summary>
+    /// <summary>Append discovery results without replacing a row under the pointer.</summary>
     public void AddServers(List<PickerItem> servers, string status)
     {
         SetStatus(status);
         if (servers.Count == 0) return;
-        var selected = SelectedItem;
-        // Each new row goes after the last row of its group, so groups stay together.
-        foreach (var server in servers)
-        {
-            int last = _items.FindLastIndex(i => i.Group == server.Group);
-            _items.Insert(last < 0 ? _items.Count : last + 1, server);
-        }
-        Render();
-        int index = selected is null ? -1 : _shown.IndexOf(selected);
-        Select(index < 0 ? FirstEnabled() : index);
+        _items.AddRange(servers);
+        Append(Matches(servers));
+        if (SelectedItem is null) Select(FirstEnabled());
     }
 
     private PickerItem? SelectedItem =>
@@ -117,11 +111,14 @@ public sealed partial class ServerPicker : Grid
     }
 
     /// <summary>The rows typing matches, best first within each group, groups in their first order.</summary>
-    private List<PickerItem> Matches()
+    private IEnumerable<PickerItem> Matches(List<PickerItem> items)
     {
-        var matches = Fuzzy.Filter(_query.Text, _items, i => $"{i.Text} {i.Detail} {i.Group}");
-        var order = _items.Select(i => i.Group).Distinct().ToList();
-        return [.. matches.Select((m, i) => (m, i)).OrderBy(x => order.IndexOf(x.m.Group)).ThenBy(x => x.i).Select(x => x.m)];
+        foreach (var group in items.GroupBy(i => i.Group))
+        {
+            var rows = group.ToList();
+            foreach (var match in Fuzzy.Filter(_query.Text, rows, i => $"{i.Text} {i.Detail} {i.Group}"))
+                yield return match;
+        }
     }
 
     private void Refilter()
@@ -133,11 +130,16 @@ public sealed partial class ServerPicker : Grid
     /// <summary>Rebuilds the list from the matches, with a heading before each group.</summary>
     private void Render()
     {
-        _shown = Matches();
+        _shown.Clear();
         _list.Items.Clear();
         _rows.Clear();
+        Append(Matches(_items));
+    }
+
+    private void Append(IEnumerable<PickerItem> items)
+    {
         string? group = null;
-        foreach (var item in _shown)
+        foreach (var item in items)
         {
             if (item.Group is { } g && g != group)
             {
@@ -145,6 +147,7 @@ public sealed partial class ServerPicker : Grid
                 _rows.Add(null);
             }
             group = item.Group;
+            _shown.Add(item);
             _list.Items.Add(Row(item));
             _rows.Add(item);
         }
@@ -167,14 +170,39 @@ public sealed partial class ServerPicker : Grid
         MinHeight = 28,
     };
 
+    private static Image? HostIcon(HostId? host)
+    {
+        var asset = host switch
+        {
+            HostId.OnWindows => "Windows",
+            HostId.InWsl w when w.Distro.Equals("Ubuntu", StringComparison.OrdinalIgnoreCase)
+                || w.Distro.StartsWith("Ubuntu-", StringComparison.OrdinalIgnoreCase) => "Ubuntu",
+            _ => null,
+        };
+        if (asset is null) return null;
+
+        var icon = new Image
+        {
+            Width = 16, Height = 16,
+            Margin = new Thickness(0, 0, 8, 0),
+            Source = new SvgImageSource(new Uri($"ms-appx:///Assets/{asset}.svg")),
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(icon, asset);
+        return icon;
+    }
+
     private static ListViewItem Row(PickerItem item)
     {
-        var grid = new Grid { ColumnSpacing = 12 };
+        var grid = new Grid { Tag = item };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        if (HostIcon(item.Host) is { } icon) grid.Children.Add(icon);
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        grid.Children.Add(new TextBlock { Text = item.Text, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
-        var detail = new TextBlock { Text = item.Detail, Opacity = 0.6, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
-        SetColumn(detail, 1);
+        var label = new TextBlock { Text = item.Text, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+        SetColumn(label, 1);
+        grid.Children.Add(label);
+        var detail = new TextBlock { Text = item.Detail, Margin = new Thickness(12, 0, 0, 0), Opacity = 0.6, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+        SetColumn(detail, 2);
         grid.Children.Add(detail);
         var row = new ListViewItem { Content = grid, Tag = item, HorizontalContentAlignment = HorizontalAlignment.Stretch };
         if (!item.Enabled) grid.Opacity = 0.5;

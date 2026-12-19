@@ -11,7 +11,7 @@ public partial class App : Application
     {
         InitializeComponent();
         UnhandledException += (_, e) => Log.Write($"unhandled: {e.Exception}");
-        // Bridges and keep-alives end with Neoplex; their pipes close anyway, this is just tidier.
+        // Bridges end with Neoplex; their pipes close anyway, this is just tidier.
         AppDomain.CurrentDomain.ProcessExit += (_, _) => HostBridges.Shared.Shutdown();
     }
 

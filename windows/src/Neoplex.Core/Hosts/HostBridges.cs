@@ -1,8 +1,7 @@
 namespace Neoplex.Core.Nvim;
 
 /// <summary>
-/// Keeps the bridges between Windows and WSL, and the distros' keep-alives,
-/// matched to what Neoplex is showing.
+/// Keeps the bridges between Windows and WSL matched to what Neoplex is showing.
 /// </summary>
 /// <remarks>
 /// A bridge into a host is needed only while a server Neoplex shows runs on
@@ -14,8 +13,7 @@ namespace Neoplex.Core.Nvim;
 /// When the last attached server on a host goes, its bridges go after
 /// <see cref="Grace"/>, so a :restart or a quick switch doesn't rebuild them.
 /// "Known" comes from discovery, run every <see cref="RefreshEvery"/> while
-/// anything is attached, plus the attached servers themselves. Each distro is
-/// kept up while a server Neoplex knows of runs in it.
+/// anything is attached, plus the attached servers themselves.
 /// </remarks>
 public sealed class HostBridges
 {
@@ -34,7 +32,6 @@ public sealed class HostBridges
     private readonly HashSet<string> _requested = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, WslPipeBridge> _pipes = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, WslSocketBridge> _sockets = new(StringComparer.OrdinalIgnoreCase);
-    private readonly HashSet<string> _keptAlive = new(StringComparer.OrdinalIgnoreCase);
     private Timer? _timer;
     private bool _refreshing;
 
@@ -91,7 +88,7 @@ public sealed class HostBridges
         lock (_gate)
         {
             if (_refreshing) return;
-            if (_attached.Count == 0 && _keptAlive.Count == 0 && _pipes.Count == 0 && _sockets.Count == 0)
+            if (_attached.Count == 0 && _pipes.Count == 0 && _sockets.Count == 0)
             {
                 _timer?.Dispose();
                 _timer = null;
@@ -116,7 +113,7 @@ public sealed class HostBridges
         }
     }
 
-    /// <summary>Under the lock: adds and removes bridges and keep-alives to match what is attached and known.</summary>
+    /// <summary>Under the lock: adds and removes bridges to match what is attached and known.</summary>
     private void ApplyLocked()
     {
         var now = DateTime.UtcNow;
@@ -149,20 +146,6 @@ public sealed class HostBridges
             if (windowsPipes.Count == 0 && !_sockets.ContainsKey(distro)) continue;
             SocketsLocked(distro).Set(windowsPipes);
         }
-
-        // Keep-alives: a distro with a server Neoplex knows of stays up.
-        var busy = known.Select(a => NvimAddress.Parse(a)).OfType<NvimAddress.Wsl>().Select(w => w.Distro)
-            .Concat(distros).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (var gone in _keptAlive.Except(busy).ToList())
-        {
-            Hosts.Wsl(gone).KeepAlive(false);
-            _keptAlive.Remove(gone);
-        }
-        foreach (var distro in busy)
-        {
-            Hosts.Wsl(distro).KeepAlive(true);
-            _keptAlive.Add(distro);
-        }
     }
 
     private WslPipeBridge? PipeLocked(string address)
@@ -178,7 +161,7 @@ public sealed class HostBridges
         return bridge;
     }
 
-    /// <summary>Takes every bridge and keep-alive down, when Neoplex quits.</summary>
+    /// <summary>Takes every bridge down when Neoplex quits.</summary>
     public void Shutdown()
     {
         lock (_gate)
@@ -189,8 +172,6 @@ public sealed class HostBridges
             _pipes.Clear();
             foreach (var s in _sockets.Values) s.Dispose();
             _sockets.Clear();
-            foreach (var d in _keptAlive) Hosts.Wsl(d).KeepAlive(false);
-            _keptAlive.Clear();
             _attached.Clear();
         }
     }

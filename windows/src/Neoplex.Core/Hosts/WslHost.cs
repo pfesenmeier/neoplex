@@ -11,12 +11,6 @@ namespace Neoplex.Core.Nvim;
 /// mise and so on is found. Servers are reached through the Lua relay, run by
 /// the distro's own nvim over wsl.exe's stdio. Nothing is installed in the distro.
 /// </summary>
-/// <remarks>
-/// WSL stops a distro about 15 s after its last <c>wsl.exe</c> process ends,
-/// which would kill servers left running there. <see cref="KeepAlive"/> holds
-/// one cheap wsl.exe while Neoplex knows of a live server in the distro. It
-/// ends with Neoplex, so a detached WSL server doesn't outlive Neoplex.
-/// </remarks>
 public sealed class WslHost : INvimHost
 {
     /// <summary>Relay exit codes (see relay.lua).</summary>
@@ -151,53 +145,6 @@ public sealed class WslHost : INvimHost
 
     public Task<List<string>?> DirectoriesAsync(string folder, CancellationToken cancel = default) =>
         WslExe.DirectoriesAsync(Distro, folder, cancel);
-
-    // MARK: Keeping the distro up
-
-    private readonly Lock _keepAliveGate = new();
-    private Process? _keepAlive;
-
-    /// <summary>
-    /// Holds a wsl.exe running <c>cat</c> on a pipe from Neoplex, or lets it
-    /// go. The pipe closes when Neoplex exits, however it exits, so the holder
-    /// never outlives it.
-    /// </summary>
-    public void KeepAlive(bool on)
-    {
-        lock (_keepAliveGate)
-        {
-            if (on && _keepAlive is { HasExited: false }) return;
-            if (!on)
-            {
-                if (_keepAlive is not { } running) return;
-                _keepAlive = null;
-                try
-                {
-                    running.StandardInput.Close();
-                    if (!running.WaitForExit(1000)) running.Kill(entireProcessTree: true);
-                }
-                catch (Exception e) when (e is InvalidOperationException or IOException) { }
-                running.Dispose();
-                return;
-            }
-            if (WslExe.Executable is null) return;
-            var start = WslExe.DistroStartInfo(Distro);
-            foreach (var a in new[] { "sh", "-c", "exec cat >/dev/null" }) start.ArgumentList.Add(a);
-            try
-            {
-                _keepAlive = Process.Start(start);
-            }
-            catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException)
-            {
-                _keepAlive = null;
-            }
-        }
-    }
-
-    public bool IsKeptAlive
-    {
-        get { lock (_keepAliveGate) return _keepAlive is { HasExited: false }; }
-    }
 
     public override string ToString() => Id.ToString();
 }
